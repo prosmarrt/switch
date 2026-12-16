@@ -169,13 +169,62 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
 }
 
 /**
- * Calculates Zigbee RF Mesh Coverage, Link Quality, and Dead Zones
+ * A gateway drawn on the plan IS the coordinator. Nothing else has to be placed for the mesh
+ * to be evaluated, so every gateway detection becomes a coordinator at its own coordinates.
+ */
+export function gatewayDetectionsAsHubs(detections: DeviceDetection[]): ZigbeeHub[] {
+  return detections
+    .filter(device => device.category === 'gateway' && device.x !== null && device.y !== null)
+    .map(device => ({
+      id: `hub-from-plan-${device.id}`,
+      name:
+        device.room && device.room !== 'Unknown Room'
+          ? `${device.room} gateway (read from the drawing)`
+          : 'Gateway read from the drawing',
+      drawingId: device.drawingId,
+      pageNumber: device.pageNumber || 1,
+      floorId: device.floorId,
+      x: device.x as number,
+      y: device.y as number,
+      model: 'Gateway read from the drawing',
+      maxChildNodes: 128,
+      ipOrLocationNotes: 'Found on the plan, not placed by hand in the planner',
+    }));
+}
+
+export interface CoordinatorSet {
+  /** Hand-placed hubs plus the gateways read from the drawings. */
+  effectiveHubs: ZigbeeHub[];
+  placedHubCount: number;
+  detectedGatewayCount: number;
+  coordinatorCount: number;
+}
+
+export function collectCoordinatorHubs(
+  detections: DeviceDetection[],
+  hubs: ZigbeeHub[]
+): CoordinatorSet {
+  const fromPlan = gatewayDetectionsAsHubs(detections);
+  return {
+    effectiveHubs: [...hubs, ...fromPlan],
+    placedHubCount: hubs.length,
+    detectedGatewayCount: fromPlan.length,
+    coordinatorCount: hubs.length + fromPlan.length,
+  };
+}
+
+/**
+ * Calculates Zigbee RF Mesh Coverage, Link Quality, and Dead Zones.
+ * Gateways read from the drawing count as coordinators, so a plan that already shows its
+ * gateway is never reported as "0% covered, place a gateway".
  */
 export function calculateZigbeeMeshStatus(
   detections: DeviceDetection[],
   config: ZigbeeProjectConfig
 ) {
-  const { hubs, indoorRadiusMeters, wallType, drawingScaleWidthMeters } = config;
+  const { indoorRadiusMeters, wallType, drawingScaleWidthMeters } = config;
+  const coordinators = collectCoordinatorHubs(detections, config.hubs);
+  const hubs = coordinators.effectiveHubs;
 
   // Wall attenuation factor reduces effective radius
   const wallFactor =
@@ -283,6 +332,10 @@ export function calculateZigbeeMeshStatus(
     coveragePercentage,
     recommendedHubs,
     currentHubsCount: hubs.length,
+    placedHubCount: coordinators.placedHubCount,
+    detectedGatewayCount: coordinators.detectedGatewayCount,
+    coordinatorCount: coordinators.coordinatorCount,
+    effectiveHubs: hubs,
     effectiveRadiusMeters: Math.round(effectiveRadiusMeters * 10) / 10,
     normalizedRadius,
   };
@@ -333,8 +386,14 @@ export function calculateFloorBreakdown(
       return false;
     });
 
-    const floorDrawings = drawings.filter(d => {
-      return d.floorId === floor.id || floor.drawingIds.includes(d.id);
+    // A drawing with no floor assigned still belongs to the only floor of a single-story
+    // project, which is how detections are counted too. Without this the report showed
+    // "0 dwg" for a project that had a drawing on that floor.
+    const floorDrawings = drawings.filter(drawing => {
+      if (drawing.floorId) return drawing.floorId === floor.id;
+      if (floor.drawingIds.includes(drawing.id)) return true;
+      if (drawingToFloorMap[drawing.id]) return drawingToFloorMap[drawing.id] === floor.id;
+      return floorList.length === 1;
     });
 
     let oneG = 0;

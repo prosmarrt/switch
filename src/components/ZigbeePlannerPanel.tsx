@@ -14,7 +14,8 @@ import {
   Cpu,
   Sparkles,
   Box,
-  LayoutGrid
+  LayoutGrid,
+  CheckCircle2
 } from 'lucide-react';
 import { Project, ZigbeeHub, WallAttenuationType, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateZigbeeMeshStatus } from '../utils/calculator';
@@ -216,7 +217,8 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             <span className="text-xs text-slate-400">placed vs needed</span>
           </div>
           <p className="text-[11px] text-slate-400 mt-2">
-            {status.totalDevices} nodes on project · {advice.devicesPerHub} per {advice.usesMeshRouting ? 'gateway' : 'AP'}
+            {status.totalDevices} nodes · {advice.devicesPerHub} per {advice.usesMeshRouting ? 'gateway' : 'AP'}
+            {advice.detectedGatewayCount > 0 ? ` · ${advice.detectedGatewayCount} read from the plan` : ''}
           </p>
         </div>
 
@@ -276,7 +278,9 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             </span>
           </div>
           <span className="text-[11px] font-mono text-slate-400">
-            reach {advice.effectiveRadiusMeters} m · {advice.hubsPlaced} placed / {advice.hubsNeeded} needed
+            reach {advice.effectiveRadiusMeters} m · {advice.hubsPlaced} in use
+            {advice.detectedGatewayCount > 0 ? ` (${advice.detectedGatewayCount} on the plan)` : ''} /{' '}
+            {advice.hubsNeeded} needed
           </span>
         </div>
 
@@ -293,6 +297,12 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
                 project.
               </span>
             </div>
+            {advice.bestPageHasGatewayFromPlan && advice.recommendedCoveragePercent >= 100 ? (
+              <span className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold rounded-lg shrink-0">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Gateway found on the plan
+              </span>
+            ) : (
             <button
               onClick={() =>
                 onAddHub({
@@ -309,8 +319,11 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
               className="flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
-              Place {advice.usesMeshRouting ? 'gateway' : 'AP'} here
+              {advice.bestPageHasGatewayFromPlan
+                ? `Add a second ${advice.usesMeshRouting ? 'gateway' : 'AP'} here`
+                : `Place ${advice.usesMeshRouting ? 'gateway' : 'AP'} here`}
             </button>
+            )}
           </div>
         ) : (
           <p className="text-xs text-slate-400">{advice.actions[0]}</p>

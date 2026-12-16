@@ -493,10 +493,22 @@ export default function App() {
 
   // Drawing mutations
   const handleAddDrawing = (drawing: DrawingFile, extractedDetections?: Partial<DeviceDetection>[]) => {
-    updateCurrentProject(prev => ({
-      ...prev,
-      drawings: [drawing, ...prev.drawings],
-    }));
+    updateCurrentProject(prev => {
+      // Every drawing belongs to a floor: the one it was uploaded into, or the active floor.
+      const floorId = drawing.floorId || prev.activeFloorId || prev.floors?.[0]?.id;
+      const withFloor: DrawingFile = { ...drawing, floorId };
+      return {
+        ...prev,
+        drawings: [withFloor, ...prev.drawings],
+        floors: floorId
+          ? prev.floors?.map(floor =>
+              floor.id === floorId && !floor.drawingIds.includes(withFloor.id)
+                ? { ...floor, drawingIds: [...floor.drawingIds, withFloor.id] }
+                : floor
+            )
+          : prev.floors,
+      };
+    });
     setActiveDrawingId(drawing.id);
   };
 
@@ -561,10 +573,20 @@ export default function App() {
   };
 
   const handleAddDetections = (newDetections: DeviceDetection[]) => {
-    updateCurrentProject(prev => ({
-      ...prev,
-      detections: [...prev.detections, ...newDetections],
-    }));
+    updateCurrentProject(prev => {
+      const floorOf = (drawingId: string) =>
+        prev.drawings.find(drawing => drawing.id === drawingId)?.floorId;
+      return {
+        ...prev,
+        detections: [
+          ...prev.detections,
+          ...newDetections.map(detection => ({
+            ...detection,
+            floorId: detection.floorId || floorOf(detection.drawingId) || prev.activeFloorId,
+          })),
+        ],
+      };
+    });
   };
 
   const handleReplaceDrawingDetections = (
@@ -572,15 +594,22 @@ export default function App() {
     pageNumber: number,
     newDetections: DeviceDetection[]
   ) => {
-    updateCurrentProject(prev => ({
-      ...prev,
-      detections: [
-        ...prev.detections.filter(
-          d => d.drawingId !== drawingId || (d.pageNumber || 1) !== pageNumber
-        ),
-        ...newDetections,
-      ],
-    }));
+    updateCurrentProject(prev => {
+      const floorId =
+        prev.drawings.find(drawing => drawing.id === drawingId)?.floorId || prev.activeFloorId;
+      return {
+        ...prev,
+        detections: [
+          ...prev.detections.filter(
+            d => d.drawingId !== drawingId || (d.pageNumber || 1) !== pageNumber
+          ),
+          ...newDetections.map(detection => ({
+            ...detection,
+            floorId: detection.floorId || floorId,
+          })),
+        ],
+      };
+    });
   };
 
   const handleChangePage = (pageNumber: number) => {

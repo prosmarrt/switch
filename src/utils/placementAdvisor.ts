@@ -22,6 +22,7 @@
  */
 import { DeviceDetection, DrawingFile, SmartProtocol, ZigbeeHub, ZigbeeProjectConfig } from '../types';
 import { SMART_PROTOCOLS } from '../services/smartHardwareConfig';
+import { collectCoordinatorHubs } from './calculator';
 
 export interface PlacementDeviceIssue {
   id: string;
@@ -51,11 +52,15 @@ export interface PlacementRecommendation {
   wallFactor: number;
   effectiveRadiusMeters: number;
   hubsPlaced: number;
+  /** Gateways found on the drawings; they count as coordinators. */
+  detectedGatewayCount: number;
   hubsNeeded: number;
   devicesPerHub: number;
   currentCoveragePercent: number;
   recommendedCoveragePercent: number;
   bestPosition: PlacementPosition | null;
+  /** True when the page the best position belongs to already has a gateway drawn on it. */
+  bestPageHasGatewayFromPlan: boolean;
   extraPositions: PlacementPosition[];
   outOfRange: PlacementDeviceIssue[];
   marginal: PlacementDeviceIssue[];
@@ -212,6 +217,10 @@ export function buildPlacementRecommendation(
   const protocolDef = SMART_PROTOCOLS[protocolForRadius(protocol)];
   const devicesPerHub = protocolDef.recommendedNodesPerHub || 64;
 
+  // A gateway drawn on the plan is the coordinator. Only hand-placed hubs are added here.
+  const coordinatorSet = collectCoordinatorHubs(detections, hubs);
+  const coordinators = coordinatorSet.effectiveHubs;
+
   const placed = detections.filter(d => d.x !== null && d.y !== null);
   const groups = groupByPage(detections);
 
@@ -233,12 +242,14 @@ export function buildPlacementRecommendation(
       usesMeshRouting: usesMesh,
       wallFactor,
       effectiveRadiusMeters: Math.round(radius * 10) / 10,
-      hubsPlaced: hubs.length,
+      hubsPlaced: coordinatorSet.coordinatorCount,
+      detectedGatewayCount: coordinatorSet.detectedGatewayCount,
       hubsNeeded: 0,
       devicesPerHub,
       currentCoveragePercent: 0,
       recommendedCoveragePercent: 0,
       bestPosition: null,
+      bestPageHasGatewayFromPlan: false,
       extraPositions: [],
       outOfRange: [],
       marginal: [],
@@ -256,7 +267,7 @@ export function buildPlacementRecommendation(
   const marginal: PlacementDeviceIssue[] = [];
 
   groups.forEach(group => {
-    const groupHubs = hubs.filter(
+    const groupHubs = coordinators.filter(
       hub => hub.drawingId === group.drawingId && (hub.pageNumber || 1) === group.pageNumber
     );
     const routerDistances = usesMesh
@@ -393,50 +404,62 @@ export function buildPlacementRecommendation(
   const recommendedCoverage = bestPos
     ? Math.round((bestPos.devicesCovered / Math.max(1, bestPos.totalDevices)) * 100)
     : 0;
-
-  // --- concrete actions
-  if (bestPos) {
-    const groupHubs = hubs.filter(
-      hub => hub.drawingId === bestPos.drawingId && (hub.pageNumber || 1) === bestPos.pageNumber
+  const bestPageHasGatewayFromPlan =
+    bestPos !== null &&
+    coordinators.some(
+      hub =>
+        hub.id.startsWith('hub-from-plan-') &&
+        hub.drawingId === bestPos.drawingId &&
+        (hub.pageNumber || 1) === bestPos.pageNumber
     );
-    const coveredNow = currentCoveredByGroup.get(`${bestPos.drawingId}#${bestPos.pageNumber}`) || 0;
-    const currentOnPage = Math.round((coveredNow / Math.max(1, bestPos.totalDevices)) * 100);
+
+  // --- concrete actions, page by page (the biggest page first)
+  const describePage = (position: PlacementPosition) => {
+    const groupHubs = coordinators.filter(
+      hub => hub.drawingId === position.drawingId && (hub.pageNumber || 1) === position.pageNumber
+    );
+    const gatewayFromPlan = groupHubs.find(hub => hub.id.startsWith('hub-from-plan-'));
+    const coveredNow = currentCoveredByGroup.get(`${position.drawingId}#${position.pageNumber}`) || 0;
+    const currentOnPage = Math.round((coveredNow / Math.max(1, position.totalDevices)) * 100);
+    const bestOnPage = Math.round((position.devicesCovered / Math.max(1, position.totalDevices)) * 100);
 
     if (groupHubs.length === 0) {
       actions.push(
-        `Place the ${protocolDef.hubTypeName} at X=${bestPos.x}, Y=${bestPos.y} on ${where(bestPos)}: it covers ${bestPos.devicesCovered} of ${bestPos.totalDevices} devices on that page (${recommendedCoverage}%).`
+        `${where(position)} has no coordinator: place the ${protocolDef.hubTypeName} at X=${position.x}, Y=${position.y} and it covers ${position.devicesCovered} of ${position.totalDevices} device(s) there (${bestOnPage}%).`
       );
-    } else {
-      const best = groupHubs[0];
-      const improvement = recommendedCoverage - currentOnPage;
-      if (improvement >= 5) {
-        actions.push(
-          `Move "${best.name}" from X=${best.x}, Y=${best.y} to X=${bestPos.x}, Y=${bestPos.y}: coverage on that page goes from ${currentOnPage}% to ${recommendedCoverage}%.`
-        );
-      } else {
-        actions.push(
-          `The current position on ${where(bestPos)} is already close to the best one (${currentOnPage}% now, ${recommendedCoverage}% at X=${bestPos.x}, Y=${bestPos.y}). No move needed.`
-        );
-      }
+      return;
     }
-  }
 
-  extraPositions.slice(0, 2).forEach(position => {
-    const samePageAsBest =
-      bestPos && position.drawingId === bestPos.drawingId && position.pageNumber === bestPos.pageNumber;
-    if (samePageAsBest) return;
+    if (gatewayFromPlan) {
+      // The plan already shows its gateway: report it, never ask for one that is already drawn.
+      actions.push(
+        currentOnPage >= 100
+          ? `A gateway was found on ${where(position)} at X=${gatewayFromPlan.x}, Y=${gatewayFromPlan.y} and is used as the coordinator: it covers all ${position.totalDevices} devices there. Nothing to add.`
+          : `A gateway was found on ${where(position)} at X=${gatewayFromPlan.x}, Y=${gatewayFromPlan.y} and is used as the coordinator: it covers ${coveredNow} of ${position.totalDevices} devices. The best position on that page would cover ${position.devicesCovered} at X=${position.x}, Y=${position.y} — move it on the plan if you can, otherwise add one more hub.`
+      );
+      return;
+    }
+
+    const manual = groupHubs[0];
+    const improvement = bestOnPage - currentOnPage;
     actions.push(
-      `${where(position)} has no hub of its own: add one at X=${position.x}, Y=${position.y} and it covers ${position.devicesCovered} of ${position.totalDevices} device(s) there.`
+      improvement >= 5
+        ? `Move "${manual.name}" from X=${manual.x}, Y=${manual.y} to X=${position.x}, Y=${position.y}: coverage on ${where(position)} goes from ${currentOnPage}% to ${bestOnPage}%.`
+        : `The coordinator on ${where(position)} is already close to the best position (${currentOnPage}% now, ${bestOnPage}% at X=${position.x}, Y=${position.y}). No move needed.`
     );
-  });
+  };
+
+  pageResults.slice(0, 3).forEach(describePage);
 
   if (outOfRange.length > 0) {
     const rooms = Array.from(new Set(outOfRange.map(item => item.room))).slice(0, 4).join(', ');
     actions.push(
       `${outOfRange.length} device(s) reach nothing today${rooms ? ` (${rooms})` : ''}. ${
-        hubsNeeded > hubs.length
+        hubsNeeded > coordinatorSet.coordinatorCount
           ? `This project needs ${hubsNeeded} ${protocolDef.shortName} hub(s) for ${placed.length} devices and ${
-              hubs.length === 0 ? 'none is placed yet' : `only ${hubs.length} is placed`
+              coordinatorSet.coordinatorCount === 0
+                ? 'none is on the plan yet'
+                : `only ${coordinatorSet.coordinatorCount} is in use`
             }.`
           : 'Move the hub to the recommended position first; if they still fail, add one more hub near them.'
       }`
@@ -453,9 +476,9 @@ export function buildPlacementRecommendation(
     );
   }
 
-  if (hubs.length > hubsNeeded) {
+  if (coordinatorSet.coordinatorCount > hubsNeeded) {
     actions.push(
-      `${hubs.length} hub(s) placed but ${hubsNeeded} needed for ${placed.length} devices at ${devicesPerHub} per hub. Check the extras are there for a reason (separate floors, outbuildings) or drop them.`
+      `${coordinatorSet.coordinatorCount} coordinator(s) in use (${coordinatorSet.detectedGatewayCount} read from the drawings) but ${hubsNeeded} needed for ${placed.length} devices at ${devicesPerHub} per hub. Check the extras are there for a reason (separate floors, outbuildings) or drop them.`
     );
   }
 
@@ -470,12 +493,14 @@ export function buildPlacementRecommendation(
     usesMeshRouting: usesMesh,
     wallFactor,
     effectiveRadiusMeters: Math.round(radius * 10) / 10,
-    hubsPlaced: hubs.length,
+    hubsPlaced: coordinatorSet.coordinatorCount,
+    detectedGatewayCount: coordinatorSet.detectedGatewayCount,
     hubsNeeded,
     devicesPerHub,
     currentCoveragePercent,
     recommendedCoveragePercent: recommendedCoverage,
     bestPosition: bestPos,
+    bestPageHasGatewayFromPlan,
     extraPositions,
     outOfRange,
     marginal,

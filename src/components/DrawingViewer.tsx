@@ -26,7 +26,7 @@ import {
   Building2
 } from 'lucide-react';
 import { Project, DeviceDetection, DeviceCategory, ZigbeeHub, DrawingFile, SwitchWay } from '../types';
-import { calculateZigbeeMeshStatus } from '../utils/calculator';
+import { calculateZigbeeMeshStatus, gatewayDetectionsAsHubs } from '../utils/calculator';
 import { parsePdfFile, parseDxfFile, validateDwgFile } from '../services/drawingParser';
 import { ProSmartLogo } from './ProSmartLogo';
 import { formatDetectionSource } from '../utils/detectionMapper';
@@ -111,7 +111,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   const unreadAreas = activeDrawing?.unreadAreas || [];
   const isAnalysisIncomplete = activeDrawing?.analysisComplete === false || unreadAreas.length > 0;
 
-  const pageHubs = project.zigbeeConfig.hubs.filter(
+  // Gateways read from the drawing are coordinators too, so the wave map is drawn from them
+  // even when nothing was placed by hand in the planner.
+  const pageHubs = [...project.zigbeeConfig.hubs, ...gatewayDetectionsAsHubs(placedDetections)].filter(
     h => (!h.drawingId || h.drawingId === activeDrawing?.id) && (h.pageNumber === activePage || !h.pageNumber)
   );
 

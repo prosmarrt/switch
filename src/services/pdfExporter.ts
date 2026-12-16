@@ -100,6 +100,17 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     ? Math.max(1, Math.ceil(project.detections.length / 50))
     : zigbeeStatus.recommendedHubs;
 
+  // A gateway read from the drawing is the coordinator: report what was found rather than
+  // asking for one that is already on the plan.
+  const gatewaysFoundOnPlan = zigbeeStatus.detectedGatewayCount;
+  const coordinatorsInUse = zigbeeStatus.coordinatorCount;
+  const infraUnitsLabel =
+    gatewaysFoundOnPlan > 0
+      ? `${gatewaysFoundOnPlan} found on the plan${
+          infraUnits > coordinatorsInUse ? ` · ${infraUnits - coordinatorsInUse} more to add` : ''
+        }`
+      : `${infraUnits} recommended`;
+
   autoTable(doc, {
     startY: yPos,
     head: [['Device Category', 'Consolidated Physical Units', 'Total Gangs / Channels', 'Verification Status']],
@@ -116,7 +127,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       ],
       ['Motorized Shutter Switches', `${summary.shutters.totalUnits} units`, `${summary.shutters.totalUnits} shutter channels`, 'Verified'],
       ['AC Control Units', `${summary.acControls.totalUnits} units`, `${summary.acControls.totalUnits} controlled AC units`, 'Verified'],
-      [`${SMART_PROTOCOLS[activeProtocol].shortName} Gateways / Infra`, `${infraUnits} recommended`, `${summary.totals.totalPhysicalDevices} smart nodes`, 'Network Sizing'],
+      [`${SMART_PROTOCOLS[activeProtocol].shortName} Gateways / Infra`, infraUnitsLabel, `${summary.totals.totalPhysicalDevices} smart nodes`, gatewaysFoundOnPlan > 0 ? 'Found on plan' : 'Network Sizing'],
       ['Unclassified / In Review', `${summary.unclassified.totalUnits} units`, 'Pending classification', summary.unclassified.totalUnits > 0 ? 'Action Required' : 'Cleared'],
     ],
     theme: 'grid',
@@ -266,13 +277,13 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   doc.text(protoHeader, margin, yPos);
   yPos += 3.5;
 
-  const infraLabel = activeProtocol === 'wifi' 
-    ? 'Recommended Access Points' 
-    : activeProtocol === 'thread' 
-    ? 'Recommended Thread Border Routers' 
+  const infraLabel = activeProtocol === 'wifi'
+    ? gatewaysFoundOnPlan > 0 ? 'Access Points Found on the Plan' : 'Recommended Access Points'
+    : activeProtocol === 'thread'
+    ? gatewaysFoundOnPlan > 0 ? 'Border Routers Found on the Plan' : 'Recommended Thread Border Routers'
     : activeProtocol === 'matter'
-    ? 'Recommended Matter Controllers'
-    : 'Recommended Zigbee Gateways';
+    ? gatewaysFoundOnPlan > 0 ? 'Matter Controllers Found on the Plan' : 'Recommended Matter Controllers'
+    : gatewaysFoundOnPlan > 0 ? 'Zigbee Gateways Found on the Plan' : 'Recommended Zigbee Gateways';
 
   const infraRec = activeProtocol === 'wifi'
     ? 'Enterprise Dual-Band Wi-Fi 6 AP (PoE Powered, 35 smart clients/AP recommended)'
@@ -286,8 +297,20 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     startY: yPos,
     head: [['Network Parameter', 'Configured Value', 'Multi-Floor Engineering Recommendation']],
     body: [
-      [infraLabel, `${infraUnits} unit(s) across building`, infraRec],
-      ['Current Placed Coordinators', `${zigbeeStatus.currentHubsCount} placed`, zigbeeStatus.currentHubsCount >= infraUnits ? 'Sufficient capacity' : 'Place additional gateway / AP on upper/lower floors'],
+      [
+        infraLabel,
+        gatewaysFoundOnPlan > 0
+          ? `${gatewaysFoundOnPlan} on the plan${infraUnits > coordinatorsInUse ? `, ${infraUnits - coordinatorsInUse} more to add` : ''}`
+          : `${infraUnits} unit(s) across building`,
+        infraRec,
+      ],
+      [
+        'Coordinators in Use',
+        `${coordinatorsInUse} (${zigbeeStatus.placedHubCount} placed by hand, ${gatewaysFoundOnPlan} from the drawing)`,
+        coordinatorsInUse >= infraUnits
+          ? 'Sufficient capacity'
+          : 'Place additional gateway / AP on upper/lower floors',
+      ],
       ['RF Coverage Radius', `${project.zigbeeConfig.indoorRadiusMeters} meters`, `Effective attenuated reach: ${zigbeeStatus.effectiveRadiusMeters}m (${project.zigbeeConfig.wallType})`],
       ['RF Signal Health & Coverage', `${zigbeeStatus.coveragePercentage}% devices covered`, `${zigbeeStatus.inRangeCount} nodes reachable, ${zigbeeStatus.deadZoneCount} dead-zone warnings`],
       ['Mains-Powered Mesh Nodes', `${project.detections.filter(d => d.isZigbeeRouter).length} units`, activeProtocol === 'wifi' ? 'Direct Wi-Fi client connection to designated AP SSID' : 'Line-powered nodes act as active repeaters for whole-building reliability'],

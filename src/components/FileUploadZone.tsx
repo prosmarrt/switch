@@ -20,7 +20,7 @@ import {
 import { AnalysisPath, Project, DrawingFile, DeviceDetection, DrawingBuildingInfo } from '../types';
 import { parsePdfFile, parseDxfFile, validateDwgFile } from '../services/drawingParser';
 import { analyzeDrawing, AnalysisOutcome } from '../utils/detectionMapper';
-import { geminiQueue, GeminiJobSnapshot } from '../services/geminiQueue';
+import { geminiQueue, GeminiJobSnapshot, MIN_GAP_PRESETS } from '../services/geminiQueue';
 import { ConfirmModal } from './ConfirmModal';
 
 interface FileUploadZoneProps {
@@ -115,6 +115,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
   const [dwgNotice, setDwgNotice] = useState<string | null>(null);
   const [drawingPendingDelete, setDrawingPendingDelete] = useState<DrawingFile | null>(null);
   const [queueJobs, setQueueJobs] = useState<GeminiJobSnapshot[]>([]);
+  const [minGapMs, setMinGapMs] = useState<number>(geminiQueue.getMinGapMs());
 
   // Live view of the Gemini queue: which drawing is being analyzed and how many are waiting.
   useEffect(() => geminiQueue.subscribe(setQueueJobs), []);
@@ -361,6 +362,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
         <p className="text-xs text-slate-400 mt-0.5">
           Upload multi-page architectural PDFs, AutoCAD DXF files, or DWG drawings for smart-home symbol recognition.
           DXF is read offline from its own geometry. Images and PDFs go to Gemini first, with an offline counter as the fallback.
+          Gemini requests are paced to stay inside the free tier (5 per minute).
         </p>
       </div>
 
@@ -383,7 +385,8 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
               {waitingCount > 0
                 ? `${waitingCount} drawing(s) waiting in queue. `
                 : 'No other drawing is waiting. '}
-              One Gemini request runs at a time, {Math.round(geminiQueue.getSettings().minGapMs / 1000)}s apart.
+              One Gemini request runs at a time, {Math.round(minGapMs / 1000)}s apart
+              ({Math.max(1, Math.round(60000 / Math.max(minGapMs, 1)))} per minute).
               If the quota runs out, the drawing falls back to the local counter instead of failing.
             </p>
           </div>
@@ -458,6 +461,31 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             Project Drawings ({project.drawings.length})
           </h2>
           <div className="flex items-center gap-3">
+            <label
+              className="flex items-center gap-1.5 text-[11px] text-slate-400"
+              title="Minimum gap between two Gemini requests. The free tier allows 5 per minute, so 12 s is the safe default."
+            >
+              <Clock className="w-3.5 h-3.5 text-sky-400" />
+              <span className="hidden sm:inline">Gemini gap</span>
+              <select
+                value={minGapMs}
+                onChange={e => {
+                  const value = Number(e.target.value);
+                  geminiQueue.setMinGapMs(value);
+                  setMinGapMs(value);
+                }}
+                className="px-2 py-1 bg-slate-800 border border-slate-700 rounded-lg text-slate-200 text-[11px] font-mono"
+              >
+                {MIN_GAP_PRESETS.map(preset => (
+                  <option key={preset.ms} value={preset.ms}>
+                    {preset.label}
+                  </option>
+                ))}
+                {!MIN_GAP_PRESETS.some(preset => preset.ms === minGapMs) && (
+                  <option value={minGapMs}>{`${Math.round(minGapMs / 1000)} s apart`}</option>
+                )}
+              </select>
+            </label>
             {pendingForGemini.length > 0 && (
               <button
                 type="button"
@@ -494,6 +522,12 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
           <div className="grid grid-cols-1 gap-3">
             {project.drawings.map(drawing => {
               const isAnalyzingThis = analyzingDrawingId === drawing.id || drawing.status === 'analyzing';
+              const drawingJob = jobsByDrawing.get(drawing.id);
+              const queueActive =
+                drawingJob &&
+                (drawingJob.status === 'queued' ||
+                  drawingJob.status === 'running' ||
+                  drawingJob.status === 'retrying');
 
               return (
                 <div
@@ -571,7 +605,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                         </ul>
                       )}
                       {(() => {
-                        const job = jobsByDrawing.get(drawing.id);
+                        const job = drawingJob;
                         if (!job || job.status === 'done' || job.status === 'failed') return null;
                         return (
                           <span className="inline-flex items-center gap-1 text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded px-2 py-0.5 mt-1">
@@ -606,7 +640,16 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                         }`}
                         title="Read the sheet with Gemini. Queued, one request at a time."
                       >
-                        {isAnalyzingThis ? (
+                        {queueActive ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            {drawingJob!.status === 'running'
+                              ? 'Analyzing...'
+                              : drawingJob!.status === 'retrying'
+                              ? 'Retrying...'
+                              : 'Queued'}
+                          </>
+                        ) : isAnalyzingThis ? (
                           <>
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             Analyzing...

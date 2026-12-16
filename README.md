@@ -46,9 +46,13 @@ table and the drawing card never claim more than what produced them.
 - Everything it returns is `status: 'unreviewed'` and `approximate: true`.
 
 ### Gemini throttle (`src/services/geminiQueue.ts`)
-One request in flight, a minimum gap between requests (default 4 s, `DEFAULT_QUEUE_SETTINGS`),
-automatic retry with exponential backoff (5 s, 10 s; 3 attempts) on 429/quota/busy, then the local
-path. The UI shows which drawing is running, how many are waiting, and the retry countdown.
+One request in flight, a minimum gap between requests, automatic retry with exponential backoff
+(5 s, 10 s; 3 attempts) on 429/quota/busy, then the local path.
+
+The default gap is **12 s**, because the free tier for `gemini-4-hydrogen` allows 5 requests per
+minute (60000 / 12000 = 5). It is adjustable in the Drawings tab ("Gemini gap": 12 s / 8 s / 6 s /
+4 s / 1 s for a paid tier) and the choice is remembered in `localStorage`. The UI shows which
+drawing is running, how many are waiting, and the retry countdown.
 
 ## Placement advice (Zigbee + Wi-Fi, fully local)
 
@@ -74,9 +78,24 @@ plan; the wall type is one blanket factor, and the panel says so.
 - Browser-tested with headless Chrome against the built app and a stub API:
   - DXF upload made **0** API calls and produced 4 detections from a 3-INSERT + 1-text test file.
   - "Local only" on a test image made **0** API calls and labelled every item approximate.
-  - Two drawings queued 4.03 s apart with "1 drawing(s) waiting in queue".
+  - Two drawings queued with "1 drawing(s) waiting in queue"; with the 12 s default three queued
+    drawings landed 12.05 s and 12.01 s apart, and a 4 s choice survived a page reload.
   - Quota mode: 3 attempts at 5 s and 10 s backoff, then the local fallback.
   - Missing key on the Worker: 1 call, no retry, straight to the local path.
   - Planner: 0% coverage with no hub, 50% after placing the recommended one, Wi-Fi advice on the
     Wi-Fi tab with its own 0.65 wall factor.
+- Report fixes verified on the exported PDF (pdftotext of a real export):
+  - DXF with SW1..SW4 + shutter + GATEWAY: floor table `1 dwg`, section 1 `1 found on the plan`,
+    section 4 `Coordinators in Use 1 (0 placed by hand, 1 from the drawing)`, `100% devices covered,
+    6 nodes reachable, 0 dead-zone warnings`.
+  - PNG (7 switches + shutter + AC, no gateway on the plan): floor table `1 dwg`,
+    `1 recommended`, `0% covered, 9 dead-zone warnings` — the honest reading when nothing is drawn.
 - Not yet verified: a real Gemini analysis through the Worker (needs the key), and the live deploy.
+
+## Gateways read from a drawing
+
+`gatewayDetectionsAsHubs()` in `src/utils/calculator.ts` turns every `category: 'gateway'` detection
+into a coordinator at its own coordinates. `calculateZigbeeMeshStatus`, the planner advice, the wave
+map and the reports all use `collectCoordinatorHubs()`, so a plan that already shows its gateway is
+never reported as "0% covered, place a gateway". The report says "Gateways Found on the Plan" and
+"Coordinators in Use (n placed by hand, m from the drawing)" instead of "recommended".

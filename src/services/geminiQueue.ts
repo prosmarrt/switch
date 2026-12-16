@@ -39,12 +39,46 @@ export interface GeminiQueueSettings {
   maxBackoffMs: number;
 }
 
+/**
+ * The free tier for gemini-4-hydrogen allows 5 requests per minute, so the default gap is 12 s
+ * (60000 / 12000 = 5 per minute). Lower it in the UI if the project moves to a paid tier.
+ */
 export const DEFAULT_QUEUE_SETTINGS: GeminiQueueSettings = {
-  minGapMs: 4000,
+  minGapMs: 12000,
   maxAttempts: 3,
   baseBackoffMs: 5000,
   maxBackoffMs: 30000,
 };
+
+export const MIN_GAP_PRESETS: { ms: number; label: string }[] = [
+  { ms: 12000, label: '12 s apart · 5 per minute (Gemini free tier)' },
+  { ms: 8000, label: '8 s apart · 7 per minute' },
+  { ms: 6000, label: '6 s apart · 10 per minute' },
+  { ms: 4000, label: '4 s apart · 15 per minute' },
+  { ms: 1000, label: '1 s apart · 60 per minute (paid tier)' },
+];
+
+const GAP_STORAGE_KEY = 'prosmart_gemini_min_gap_ms';
+
+function readStoredGap(): number | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(GAP_STORAGE_KEY);
+    if (!raw) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeGap(ms: number) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(GAP_STORAGE_KEY, String(ms));
+  } catch {
+    // Storage can be blocked; the queue still works with the in-memory value.
+  }
+}
 
 interface QueueJob {
   id: string;
@@ -71,9 +105,26 @@ class GeminiRequestQueue {
   private ticker: ReturnType<typeof setInterval> | null = null;
   private settings: GeminiQueueSettings = { ...DEFAULT_QUEUE_SETTINGS };
 
+  constructor() {
+    const stored = readStoredGap();
+    if (stored !== null) this.settings.minGapMs = stored;
+  }
+
   configure(settings: Partial<GeminiQueueSettings>) {
     this.settings = { ...this.settings, ...settings };
     this.emit();
+  }
+
+  /** Change the minimum gap between two Gemini requests and remember it. */
+  setMinGapMs(ms: number) {
+    const value = Math.max(0, Math.round(ms));
+    this.settings.minGapMs = value;
+    storeGap(value);
+    this.emit();
+  }
+
+  getMinGapMs(): number {
+    return this.settings.minGapMs;
   }
 
   getSettings(): GeminiQueueSettings {

@@ -135,8 +135,20 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
           4. Zigbee 3.0 RF Mesh & Gateway Planner
         </h3>
         <div className="grid grid-cols-3 gap-2">
-          <p><strong>Recommended Hubs:</strong> {zigbeeStatus.recommendedHubs} Gateway(s)</p>
-          <p><strong>Current Placed Hubs:</strong> {zigbeeStatus.currentHubsCount}</p>
+          <p>
+            <strong>
+              {zigbeeStatus.detectedGatewayCount > 0 ? 'Gateways Found on the Plan:' : 'Recommended Hubs:'}
+            </strong>{' '}
+            {zigbeeStatus.detectedGatewayCount > 0
+              ? `${zigbeeStatus.detectedGatewayCount} Gateway(s)`
+              : `${zigbeeStatus.recommendedHubs} Gateway(s)`}
+          </p>
+          <p>
+            <strong>Coordinators in Use:</strong> {zigbeeStatus.coordinatorCount}
+            {zigbeeStatus.detectedGatewayCount > 0
+              ? ` (${zigbeeStatus.detectedGatewayCount} from the drawing)`
+              : ''}
+          </p>
           <p><strong>RF Coverage:</strong> {zigbeeStatus.coveragePercentage}% in range</p>
           <p><strong>Indoor Reach Radius:</strong> {project.zigbeeConfig.indoorRadiusMeters}m ({project.zigbeeConfig.wallType})</p>
           <p><strong>Mesh Router Switches:</strong> {project.detections.filter(d => d.isZigbeeRouter).length} AC line repeaters</p>

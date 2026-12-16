@@ -172,7 +172,9 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
              'Zigbee 3.0 Gateways'}
           </span>
           <span className="text-2xl font-bold font-mono text-white tabular-nums">
-            {filteredDetections.length === 0
+            {zigbeeStatus.detectedGatewayCount > 0
+              ? zigbeeStatus.detectedGatewayCount
+              : filteredDetections.length === 0
               ? 0
               : activeProtocol === 'wifi'
               ? Math.max(1, Math.ceil(filteredDetections.length / 35))
@@ -184,7 +186,7 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
           </span>
           <span className="text-[11px] text-purple-400 block mt-1 font-mono uppercase">
             {summary.gateways.totalUnits > 0
-              ? `${summary.gateways.totalUnits} detected · ${SMART_PROTOCOLS[activeProtocol].shortName}`
+              ? `${summary.gateways.totalUnits} found on the plan · ${SMART_PROTOCOLS[activeProtocol].shortName}`
               : `${SMART_PROTOCOLS[activeProtocol].shortName} Infra`}
           </span>
         </div>
