@@ -30,8 +30,12 @@ The Worker name must stay `prosmart-switches-analyzer` to match `wrangler.jsonc`
 | Input | Engine | Network | Label in the UI |
 | --- | --- | --- | --- |
 | `.dxf` | `parseDxfFile` reads block inserts, text labels and device-named layers straight from the geometry | **none** | `DXF vector · offline` / `No API used` |
-| PDF / image, key present | Gemini reads the sheet (`mode: 'full'`), through the client queue | `/api/analyze-drawing` | `Gemini` |
-| PDF / image, key missing, quota, timeout, bad answer, or no symbols found | `runLocalDrawingAnalysis` (deterministic circle-and-stem counter) | **none** | `Local · approximate` |
+| PDF / image | Gemini reads the sheet (`mode: 'full'`), through the client queue | `/api/analyze-drawing` | `Gemini` |
+| PDF / image, only when the user presses **Local only** | `runLocalDrawingAnalysis` (deterministic circle-and-stem counter) | **none** | `Local · approximate`, or refused |
+
+If Gemini fails (no key, quota, timeout, bad answer) the app **stops with an explanation and adds
+nothing**. It never quietly substitutes a local estimate for a real read: the offline counter is an
+explicit choice on the drawing card, and its result never replaces a Gemini result on its own.
 
 Every detection carries its own `source` (`cad_vector`, `ai_vision`, `local`, `manual`) so the review
 table and the drawing card never claim more than what produced them.
@@ -44,6 +48,23 @@ table and the drawing card never claim more than what produced them.
 - Does **not** read: text, sheet type, legend, room names, shutter/AC/gateway symbols, or a photo
   of a hand sketch. Those limits are printed in the UI under the result.
 - Everything it returns is `status: 'unreviewed'` and `approximate: true`.
+
+### Plausibility guard (why the counter can refuse)
+Wall hatching, door swings and window symbols all contain circles and short strokes, so on a real
+scanned plan the counter can return hundreds of "switches". `runLocalDrawingAnalysis` measures five
+things and refuses the page when the picture is not made of switch symbols:
+
+| Signal | Measure | Fires when |
+| --- | --- | --- |
+| Density | detections per megapixel of the analysed page | > 80/MP (hard limit, refuses alone) |
+| One-class share | share of hits reading as 1-gang | > 90% with 40+ hits |
+| Spacing | nearest-neighbour coefficient of variation | < 0.25 with 40+ hits (regular pitch = hatch) |
+| Alignment | hits sharing one horizontal band | 15+ in a band with 40+ hits (hatch rows) |
+| Ring quality | median ring coverage of accepted hits | < 0.72 with 30+ hits |
+
+The density limit alone, or any two of the others, and the result is refused: no detections are
+written, the drawing card shows the measured numbers and the reason, and the app says to run the
+sheet through Gemini instead.
 
 ### Gemini throttle (`src/services/geminiQueue.ts`)
 One request in flight, a minimum gap between requests, automatic retry with exponential backoff
@@ -77,7 +98,11 @@ plan; the wall type is one blanket factor, and the panel says so.
   and the 7 built asset files.
 - Browser-tested with headless Chrome against the built app and a stub API:
   - DXF upload made **0** API calls and produced 4 detections from a 3-INSERT + 1-text test file.
-  - "Local only" on a test image made **0** API calls and labelled every item approximate.
+  - "Local only" on a clean test image made **0** API calls and counted 10 symbols.
+  - A photo-like 2.2 MP sheet of tiled glyphs: 539 hits, 250/MP, 99% one-gang, 32 in one band —
+    refused, 0 devices written, reason shown on the card.
+  - Gemini quota failure: 3 attempts, then "Gemini could not read … nothing was counted", 0 devices,
+    no local fallback.
   - Two drawings queued with "1 drawing(s) waiting in queue"; with the 12 s default three queued
     drawings landed 12.05 s and 12.01 s apart, and a 4 s choice survived a page reload.
   - Quota mode: 3 attempts at 5 s and 10 s backoff, then the local fallback.
@@ -91,6 +116,39 @@ plan; the wall type is one blanket factor, and the panel says so.
   - PNG (7 switches + shutter + AC, no gateway on the plan): floor table `1 dwg`,
     `1 recommended`, `0% covered, 9 dead-zone warnings` — the honest reading when nothing is drawn.
 - Not yet verified: a real Gemini analysis through the Worker (needs the key), and the live deploy.
+
+## Project symbol legend (ProSmart "SWITCHES SYMBOLS LEGEND")
+
+The analyzer reads the legend the drawings use, and both paths follow it:
+
+| Symbol | Reading |
+| --- | --- |
+| open circle + 1/2/3 ticks | single / double / triple gang switch, `way: oneWay`, gang = tick count |
+| filled circle + 1/2/3 ticks | single / double / triple **two-way** switch, gang = tick count |
+| circle inside a circle | `dimmer` |
+| two circles side by side | `double_dimmer` |
+| triangle | `light_socket` — a **load point** |
+| triangle inside a square | `floor_light_socket` — a **load point** |
+
+Load points are counted on the plan but never as a gang, never as a smart device, and never in the
+BOM or the gateway capacity maths. Dimmers have their own row and their own SKU.
+
+## Numbers audit (what each figure is actually based on)
+
+- **RF distances** use the page's own proportions (`DrawingFile.coordinateAspect`, or the pixel
+  aspect for raster pages), so a device 5 m below the gateway is 5 m, not 6.7 m on a 4:3 sheet.
+  The scale itself is `zigbeeConfig.drawingScaleWidthMeters` and is printed in the PDF next to the
+  coverage figure, because it is a setting, not a measurement.
+- **Mesh repeaters** are only mains-powered categories (`light_switch`, `shutter_switch`,
+  `ac_control`). An unclassified symbol or a gateway never repeats for others.
+- **Coverage** is 0% until a coordinator exists on that page (hand-placed or read from the drawing).
+- **Report status columns** come from the review state of the devices behind each row:
+  `Confirmed` only when every unit is approved, otherwise `N to review`, and `—` for empty rows.
+- **BOM gateway quantity** is `max(capacity needed, gateways found on the plan)` so a gateway drawn
+  on the sheet is not dropped from the order.
+- **Appendix** counts the devices on that drawing, not the whole floor.
+- **PDF rendering** uses the bundled pdf.js worker (`pdf.worker.min.mjs?url`), not a CDN, so PDFs
+  parse without any third-party request.
 
 ## Gateways read from a drawing
 

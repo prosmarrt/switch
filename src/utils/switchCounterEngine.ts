@@ -140,6 +140,44 @@ export function runDeterministicSwitchCounter(
     }
   }
 
+  // A dimmer is the same circle with a second ring inside it (the project legend draws it as a
+  // circle inside a circle). A double dimmer is two of those side by side.
+  const innerRing = (cx: number, cy: number, r: number): boolean => {
+    // A ring, not a filled dot: many CAD plans draw a plain switch as a circle with a solid
+    // centre, and a dimmer as a circle inside a circle with an empty middle. Reading the solid
+    // centre as a dimmer turns every switch on the page into a dimmer, so the centre must be
+    // clear for the inner ring to count.
+    const ringAt = (radius: number, samples: number): number => {
+      let ink = 0;
+      for (let i = 0; i < samples; i++) {
+        const theta = (i * 2 * Math.PI) / samples;
+        const sx = Math.round(cx + radius * Math.cos(theta));
+        const sy = Math.round(cy + radius * Math.sin(theta));
+        if (isInk(sx, sy)) ink++;
+      }
+      return ink / samples;
+    };
+    const innerCoverage = ringAt(Math.max(2, r * 0.45), 16);
+    const centreCoverage = ringAt(Math.max(1, r * 0.18), 8);
+    return innerCoverage >= 0.7 && centreCoverage <= 0.35;
+  };
+
+  const dimmerFlags = accepted.map(item => innerRing(item.cx, item.cy, item.r));
+  const pairedAsDouble = new Set<number>(); // the second circle of a pair
+  const primaryOfDouble = new Set<number>(); // the first circle of a pair
+  accepted.forEach((item, index) => {
+    if (!dimmerFlags[index] || pairedAsDouble.has(index)) return;
+    const partner = accepted.findIndex((other, otherIndex) => {
+      if (otherIndex === index || !dimmerFlags[otherIndex] || pairedAsDouble.has(otherIndex)) return false;
+      const distance = Math.hypot(other.cx - item.cx, other.cy - item.cy);
+      return distance <= item.r * 3.2 && Math.abs(other.r - item.r) <= 2;
+    });
+    if (partner !== -1) {
+      pairedAsDouble.add(partner);
+      primaryOfDouble.add(index);
+    }
+  });
+
   const detections: DeviceDetection[] = [];
   const crops: SwitchCounterCrop[] = [];
   const now = Date.now();
@@ -147,7 +185,11 @@ export function runDeterministicSwitchCounter(
   const activeHardware = project.defaultSwitchHardwareType || 'touch_push';
 
   accepted.forEach((item, idx) => {
+    // The second half of a double dimmer is folded into the first one, not counted again.
+    if (pairedAsDouble.has(idx)) return;
     const { cx, cy, r, way, score } = item;
+    const isDimmer = dimmerFlags[idx];
+    const isDoubleDimmer = isDimmer && primaryOfDouble.has(idx);
 
     const ringRadius = r * 1.9;
     const ringSamples = 72;
@@ -201,13 +243,17 @@ export function runDeterministicSwitchCounter(
     const xCanvas = Math.max(1, Math.min(999, Math.round(xPercent * 10)));
     const yCanvas = Math.max(1, Math.min(999, Math.round(yPercent * 10)));
 
-    const label = `${gangCount}-Gang ${way === 'twoWay' ? '2-Way' : '1-Way'} Switch (Local counter)`;
+    const label = isDimmer
+      ? `${isDoubleDimmer ? 'Double' : ''}Dimmer Switch (Local counter)`
+      : `${gangCount}-Gang ${way === 'twoWay' ? '2-Way' : '1-Way'} Switch (Local counter)`;
     // A weak ring means the symbol was only partly closed on the drawing, so the read is shakier.
     const lowConfidence = score < 0.8;
-    const note =
-      `Local counter (offline, approximate): ${way === 'twoWay' ? 'filled' : 'hollow'} circle, ` +
-      `radius ${r}px, ${strokeCount} stem stroke(s), ring coverage ${Math.round(score * 100)}%. ` +
-      `Check this symbol against the drawing before quoting.`;
+    const note = isDimmer
+      ? `Local counter (offline, approximate): circle inside a circle at radius ${r}px, read as a ` +
+        `${isDoubleDimmer ? 'double ' : ''}dimmer from the project legend. Check it against the drawing.`
+      : `Local counter (offline, approximate): ${way === 'twoWay' ? 'filled' : 'hollow'} circle, ` +
+        `radius ${r}px, ${strokeCount} stem stroke(s), ring coverage ${Math.round(score * 100)}%. ` +
+        `Check this symbol against the drawing before quoting.`;
 
     const detectionId = `det-code-${now}-${idx}`;
 
@@ -240,10 +286,10 @@ export function runDeterministicSwitchCounter(
       drawingId: drawing.id,
       pageNumber,
       floorId: drawing.floorId,
-      category: 'light_switch',
-      gangCount,
-      strokeCount,
-      way,
+      category: isDimmer ? (isDoubleDimmer ? 'double_dimmer' : 'dimmer') : 'light_switch',
+      gangCount: isDimmer ? null : gangCount,
+      strokeCount: isDimmer ? null : strokeCount,
+      way: isDimmer ? null : way,
       subType: label,
       room: 'Unknown Room',
       x: xCanvas,
@@ -262,8 +308,8 @@ export function runDeterministicSwitchCounter(
       id: detectionId,
       dataUrl: cropDataUrl,
       label,
-      strokeCount,
-      way,
+      strokeCount: isDimmer ? 0 : strokeCount,
+      way: isDimmer ? 'oneWay' : way,
     });
   });
 

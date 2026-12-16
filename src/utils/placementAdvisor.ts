@@ -22,7 +22,7 @@
  */
 import { DeviceDetection, DrawingFile, SmartProtocol, ZigbeeHub, ZigbeeProjectConfig } from '../types';
 import { SMART_PROTOCOLS } from '../services/smartHardwareConfig';
-import { collectCoordinatorHubs } from './calculator';
+import { collectCoordinatorHubs, isMeshRouter, verticalScaleByDrawing } from './calculator';
 
 export interface PlacementDeviceIssue {
   id: string;
@@ -120,9 +120,14 @@ interface Point {
   y: number;
 }
 
-function distanceMeters(a: Point, b: Point, metersPerUnit: number): number {
+function distanceMeters(
+  a: Point,
+  b: Point,
+  metersPerUnit: number,
+  verticalScale: number = 1
+): number {
   const dx = (a.x - b.x) * metersPerUnit;
-  const dy = (a.y - b.y) * metersPerUnit;
+  const dy = (a.y - b.y) * metersPerUnit * verticalScale;
   return Math.sqrt(dx * dx + dy * dy);
 }
 
@@ -130,14 +135,18 @@ function distanceMeters(a: Point, b: Point, metersPerUnit: number): number {
  * For every device, how far it is from the nearest *other* mains-powered device that can
  * route for it. On Wi-Fi this is not used at all.
  */
-function nearestRouterDistances(devices: DeviceDetection[], metersPerUnit: number): number[] {
+function nearestRouterDistances(
+  devices: DeviceDetection[],
+  metersPerUnit: number,
+  verticalScale: number
+): number[] {
   return devices.map((device, index) => {
     let best = Infinity;
     devices.forEach((other, otherIndex) => {
       if (otherIndex === index) return;
-      if (!other.isZigbeeRouter) return;
+      if (!isMeshRouter(other)) return;
       if (other.x === null || other.y === null) return;
-      const dist = distanceMeters(device as Point, other as Point, metersPerUnit);
+      const dist = distanceMeters(device as Point, other as Point, metersPerUnit, verticalScale);
       if (dist < best) best = dist;
     });
     return best;
@@ -155,13 +164,14 @@ function coverageAt(
   routerDistances: number[],
   radius: number,
   usesMesh: boolean,
-  metersPerUnit: number
+  metersPerUnit: number,
+  verticalScale: number
 ): CoverageResult {
   const covered: boolean[] = [];
   let coveredCount = 0;
 
   devices.forEach((device, index) => {
-    const direct = distanceMeters(position, device as Point, metersPerUnit);
+    const direct = distanceMeters(position, device as Point, metersPerUnit, verticalScale);
     const effective = usesMesh
       ? Math.min(direct, routerDistances[index] * 0.9)
       : direct;
@@ -214,6 +224,8 @@ export function buildPlacementRecommendation(
   const wallFactor = (WALL_FACTORS[wallKey] || WALL_FACTORS.concrete_brick)[usesMesh ? 'mesh' : 'wifi'];
   const radius = Math.max(1, (config.indoorRadiusMeters || 12) * wallFactor);
   const metersPerUnit = Math.max(0.001, (config.drawingScaleWidthMeters || 25) / 1000);
+  const verticalScaleByPage = verticalScaleByDrawing(drawings);
+  const verticalScaleFor = (drawingId: string) => verticalScaleByPage[drawingId] ?? 1;
   const protocolDef = SMART_PROTOCOLS[protocolForRadius(protocol)];
   const devicesPerHub = protocolDef.recommendedNodesPerHub || 64;
 
@@ -270,14 +282,15 @@ export function buildPlacementRecommendation(
     const groupHubs = coordinators.filter(
       hub => hub.drawingId === group.drawingId && (hub.pageNumber || 1) === group.pageNumber
     );
+    const verticalScale = verticalScaleFor(group.drawingId);
     const routerDistances = usesMesh
-      ? nearestRouterDistances(group.devices, metersPerUnit)
+      ? nearestRouterDistances(group.devices, metersPerUnit, verticalScale)
       : group.devices.map(() => Infinity);
 
     group.devices.forEach((device, index) => {
       let nearestHub = Infinity;
       groupHubs.forEach(hub => {
-        const dist = distanceMeters(device as Point, hub as Point, metersPerUnit);
+        const dist = distanceMeters(device as Point, hub as Point, metersPerUnit, verticalScale);
         if (dist < nearestHub) nearestHub = dist;
       });
 
@@ -328,23 +341,26 @@ export function buildPlacementRecommendation(
   const hubsNeeded = Math.max(1, Math.ceil(placed.length / devicesPerHub));
 
   groups.forEach(group => {
+    const verticalScale = verticalScaleFor(group.drawingId);
     const routerDistances = usesMesh
-      ? nearestRouterDistances(group.devices, metersPerUnit)
+      ? nearestRouterDistances(group.devices, metersPerUnit, verticalScale)
       : group.devices.map(() => Infinity);
 
     const candidates = candidatePositions(group.devices, radius, metersPerUnit);
     let best: { point: Point; coveredCount: number } | null = null;
 
     for (const point of candidates) {
-      const result = coverageAt(point, group.devices, routerDistances, radius, usesMesh, metersPerUnit);
+      const result = coverageAt(point, group.devices, routerDistances, radius, usesMesh, metersPerUnit, verticalScale);
       const score = result.coveredCount;
       const centroidDistance =
-        group.devices.reduce((sum, device) => sum + distanceMeters(point, device as Point, metersPerUnit), 0) /
-        group.devices.length;
+        group.devices.reduce(
+          (sum, device) => sum + distanceMeters(point, device as Point, metersPerUnit, verticalScale),
+          0
+        ) / group.devices.length;
 
       const bestCentroid = best
         ? group.devices.reduce(
-            (sum, device) => sum + distanceMeters(best!.point, device as Point, metersPerUnit),
+            (sum, device) => sum + distanceMeters(best!.point, device as Point, metersPerUnit, verticalScale),
             0
           ) / group.devices.length
         : Infinity;
@@ -371,14 +387,30 @@ export function buildPlacementRecommendation(
     // More devices than one hub can carry: add a second position for the leftovers.
     const remaining = group.devices.length - best.coveredCount;
     if (remaining > 0 && group.devices.length > devicesPerHub) {
-      const covered = coverageAt(best.point, group.devices, routerDistances, radius, usesMesh, metersPerUnit);
+      const covered = coverageAt(
+        best.point,
+        group.devices,
+        routerDistances,
+        radius,
+        usesMesh,
+        metersPerUnit,
+        verticalScale
+      );
       const leftovers = group.devices.filter((_, index) => !covered.covered[index]);
       if (leftovers.length > 0) {
         const secondCandidates = candidatePositions(leftovers, radius, metersPerUnit);
         let second: { point: Point; coveredCount: number } | null = null;
         for (const point of secondCandidates) {
-          if (distanceMeters(point, best.point, metersPerUnit) < radius * 0.8) continue;
-          const result = coverageAt(point, leftovers, routerDistances, radius, usesMesh, metersPerUnit);
+          if (distanceMeters(point, best.point, metersPerUnit, verticalScale) < radius * 0.8) continue;
+          const result = coverageAt(
+            point,
+            leftovers,
+            routerDistances,
+            radius,
+            usesMesh,
+            metersPerUnit,
+            verticalScale
+          );
           if (!second || result.coveredCount > second.coveredCount) {
             second = { point, coveredCount: result.coveredCount };
           }

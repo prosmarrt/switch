@@ -152,6 +152,16 @@ export function getProductSkuDetails(
     }
   }
 
+  if (category === 'dimmer' || category === 'double_dimmer') {
+    const isDouble = category === 'double_dimmer';
+    return {
+      sku: `PS-DIM${isDouble ? '2' : '1'}-${protoSuffix}`,
+      title: `ProSmart ${isDouble ? 'Double ' : ''}Dimmer Switch (${protoLabel})`,
+      techStandard: `${protoLabel} / Trailing-Edge Dimming / Neutral Required`,
+      unit: 'PCS',
+    };
+  }
+
   if (category === 'shutter_switch') {
     if (hardwareType === 'mini_switch') {
       return {

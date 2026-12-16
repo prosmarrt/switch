@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Project, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
+import { buildInstallationPlan } from '../utils/installationPlan';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
 import { SmartArchitectureBar } from './SmartArchitectureBar';
@@ -62,7 +63,32 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
 
   const summary = calculateDeviceSummaries(filteredDetections);
   const roomRows = calculateRoomBreakdown(filteredDetections);
-  const zigbeeStatus = calculateZigbeeMeshStatus(filteredDetections, project.zigbeeConfig);
+  const zigbeeStatus = calculateZigbeeMeshStatus(filteredDetections, project.zigbeeConfig, project.drawings);
+
+  // What he must install, per room, for the architecture he picked, with every number derived.
+  const installationPlan = buildInstallationPlan(filteredDetections, {
+    protocol: activeProtocol,
+    hardware: activeHardware,
+    drawings: project.drawings,
+    config: project.zigbeeConfig,
+    floors: project.floors?.map(f => ({ id: f.id, name: f.name })),
+  });
+
+  /** "Verified" only when every unit of that row was approved; otherwise say how many are left. */
+  const reviewCell = (predicate: (device: any) => boolean) => {
+    const matching = filteredDetections.filter(predicate);
+    if (matching.length === 0) return { label: '—', tone: 'text-slate-500' };
+    // Never show a local estimate as verified.
+    if (matching.some(device => device.source === 'local')) {
+      return { label: 'Approximate (local)', tone: 'text-amber-400' };
+    }
+    const pending = matching.filter(device => device.needsReview || device.status !== 'approved').length;
+    return pending === 0
+      ? { label: '✓ Verified', tone: 'text-emerald-400' }
+      : { label: `${pending} to review`, tone: 'text-amber-400' };
+  };
+
+  const localDetectionCount = filteredDetections.filter(d => d.source === 'local').length;
   const floorRows = calculateFloorBreakdown(
     project.floors,
     project.detections,
@@ -192,6 +218,36 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
         </div>
       </div>
 
+      {localDetectionCount > 0 && (
+        <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+          <strong className="text-amber-300">Approximate (local counter):</strong> {localDetectionCount} of{' '}
+          {filteredDetections.length} device(s) were counted in the browser with no AI. They are not
+          verified figures and must not be quoted until you check them.
+        </div>
+      )}
+
+      {/* Dimmers and light sockets follow the project legend: dimmers are controls, sockets are loads */}
+      <div className="flex flex-wrap items-center gap-4 px-4 py-3 rounded-xl bg-slate-900 border border-slate-800 text-xs">
+        <span className="text-slate-400">
+          <strong className="text-white tabular-nums">{summary.dimmers.totalUnits}</strong> dimmer(s)
+          {summary.dimmers.doubleUnits > 0 ? (
+            <span className="text-slate-500"> ({summary.dimmers.doubleUnits} double)</span>
+          ) : null}
+        </span>
+        <span className="text-slate-400">
+          <strong className="text-white tabular-nums">
+            {summary.lightPoints.socketUnits + summary.lightPoints.floorSocketUnits}
+          </strong>{' '}
+          light socket(s)
+          <span className="text-slate-500">
+            {' '}
+            ({summary.lightPoints.socketUnits} socket, {summary.lightPoints.floorSocketUnits} floor) — load
+            points, not devices
+          </span>
+        </span>
+        <span className="text-slate-500">Read against the project symbol legend.</span>
+      </div>
+
       {/* Section 1: Lighting Switch Summary Table (Strict Gang Grouping) */}
       <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-slate-800">
@@ -233,7 +289,11 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   {summary.lighting.oneGang.gangs}
                 </td>
                 <td className="py-3 px-4 text-center font-sans">
-                  <span className="text-[11px] text-emerald-400 font-medium">✓ Verified</span>
+                  <span
+                    className={`text-[11px] font-medium ${reviewCell(d => d.category === 'light_switch' && d.gangCount === 1).tone}`}
+                  >
+                    {reviewCell(d => d.category === 'light_switch' && d.gangCount === 1).label}
+                  </span>
                 </td>
               </tr>
 
@@ -250,7 +310,11 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   {summary.lighting.twoGang.gangs}
                 </td>
                 <td className="py-3 px-4 text-center font-sans">
-                  <span className="text-[11px] text-emerald-400 font-medium">✓ Verified</span>
+                  <span
+                    className={`text-[11px] font-medium ${reviewCell(d => d.category === 'light_switch' && d.gangCount === 2).tone}`}
+                  >
+                    {reviewCell(d => d.category === 'light_switch' && d.gangCount === 2).label}
+                  </span>
                 </td>
               </tr>
 
@@ -267,7 +331,11 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   {summary.lighting.threeGang.gangs}
                 </td>
                 <td className="py-3 px-4 text-center font-sans">
-                  <span className="text-[11px] text-emerald-400 font-medium">✓ Verified</span>
+                  <span
+                    className={`text-[11px] font-medium ${reviewCell(d => d.category === 'light_switch' && d.gangCount === 3).tone}`}
+                  >
+                    {reviewCell(d => d.category === 'light_switch' && d.gangCount === 3).label}
+                  </span>
                 </td>
               </tr>
 
@@ -284,7 +352,11 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   {summary.lighting.fourGang.gangs}
                 </td>
                 <td className="py-3 px-4 text-center font-sans">
-                  <span className="text-[11px] text-emerald-400 font-medium">✓ Verified</span>
+                  <span
+                    className={`text-[11px] font-medium ${reviewCell(d => d.category === 'light_switch' && d.gangCount === 4).tone}`}
+                  >
+                    {reviewCell(d => d.category === 'light_switch' && d.gangCount === 4).label}
+                  </span>
                 </td>
               </tr>
 
@@ -318,7 +390,19 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   {summary.lighting.totalGangs} confirmed gangs
                 </td>
                 <td className="py-3.5 px-4 text-center font-sans">
-                  <span className="text-[11px] text-emerald-400 font-semibold">100% Calculated</span>
+                  <span
+                    className={`text-[11px] font-semibold ${
+                      summary.totals.totalUnreviewed + summary.totals.totalFlagged > 0
+                        ? 'text-amber-400'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {localDetectionCount > 0
+                      ? 'Approximate (local)'
+                      : summary.totals.totalUnreviewed + summary.totals.totalFlagged > 0
+                      ? `${summary.totals.totalUnreviewed + summary.totals.totalFlagged} to review`
+                      : 'All reviewed'}
+                  </span>
                 </td>
               </tr>
             </tbody>
@@ -622,6 +706,105 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   <td className="py-2.5 px-3 font-bold text-sky-400 tabular-nums">
                     {row.totalLightingGangs}
                   </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+
+      {/* Section 6: Installation plan — what to install, where, and the arithmetic behind it */}
+      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
+        <div className="flex items-start justify-between pb-3 border-b border-slate-800">
+          <div>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+              6. Installation Plan — {installationPlan.architecture === 'knx_panel'
+                ? 'KNX-style panel (keys, actuators, bus)'
+                : installationPlan.architecture === 'wifi'
+                ? 'Wi-Fi modules + access points'
+                : 'Wireless modules'}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              {installationPlan.totals.units} device(s), {installationPlan.totals.gangs} gang(s) —{' '}
+              {installationPlan.architecture === 'knx_panel'
+                ? `${installationPlan.totals.keypads} keypad(s), ${installationPlan.totals.actuatorChannels} actuator channel(s), ${installationPlan.totals.busCableMeters} m bus cable`
+                : `${installationPlan.totals.modules} module(s), ${installationPlan.totals.gateways} gateway(s)` +
+                  (installationPlan.architecture === 'wifi' ? `, ${installationPlan.totals.accessPoints} access point(s)` : '')}
+            </p>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400 font-semibold bg-slate-950/40 text-center">
+                <th className="py-2.5 px-4 text-left">Room / Space</th>
+                <th className="py-2.5 px-2">Floor</th>
+                <th className="py-2.5 px-2">Devices</th>
+                <th className="py-2.5 px-2">Gangs</th>
+                <th className="py-2.5 px-3 font-bold text-sky-400">
+                  {installationPlan.architecture === 'knx_panel' ? 'Keypads / channels' : 'Modules'}
+                </th>
+                <th className="py-2.5 px-4 text-left">Devices in the room</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60 font-mono text-center">
+              {installationPlan.rooms.map(room => (
+                <tr key={`${room.floor}-${room.room}`} className="hover:bg-slate-800/40 align-top">
+                  <td className="py-2.5 px-4 text-left font-sans font-medium text-slate-200">{room.room}</td>
+                  <td className="py-2.5 px-2 text-slate-400">{room.floor}</td>
+                  <td className="py-2.5 px-2 text-white tabular-nums">{room.units}</td>
+                  <td className="py-2.5 px-2 text-slate-300 tabular-nums">{room.gangs}</td>
+                  <td className="py-2.5 px-3 text-sky-400 font-bold tabular-nums">
+                    {installationPlan.architecture === 'knx_panel'
+                      ? `${room.keypads} / ${room.actuatorChannels}`
+                      : room.modules}
+                  </td>
+                  <td className="py-2.5 px-4 text-left font-sans text-[11px] text-slate-300">
+                    {room.devices
+                      .map(d => `${d.mark}${d.wallSide !== 'Unassigned' ? ` @${d.wallSide}` : ''}`)
+                      .join(' · ')}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {installationPlan.accessPoints.length > 0 && (
+          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
+            <span className="text-xs font-bold text-sky-300 block mb-1">Access point positions</span>
+            <ul className="text-[11px] text-slate-300 space-y-1 font-mono">
+              {installationPlan.accessPoints.map(ap => (
+                <li key={ap.label}>
+                  {ap.label}: {ap.room} — x {ap.x}, y {ap.y} (page units), reach {ap.radiusMeters} m
+                  {ap.coversDevices > 0 ? `, covers about ${ap.coversDevices} device(s)` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs border-collapse">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400 font-semibold bg-slate-950/40">
+                <th className="py-2.5 px-3 text-left">Item</th>
+                <th className="py-2.5 px-3 text-left">Description</th>
+                <th className="py-2.5 px-2 text-center">Qty</th>
+                <th className="py-2.5 px-2 text-center">Unit</th>
+                <th className="py-2.5 px-4 text-left">How this number is reached</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {installationPlan.boq.map((line, index) => (
+                <tr key={`${line.code}-${index}`} className="hover:bg-slate-800/40">
+                  <td className="py-2 px-3 font-mono text-[11px] text-sky-300">{line.code}</td>
+                  <td className="py-2 px-3 text-slate-200">{line.description}</td>
+                  <td className="py-2 px-2 text-center font-bold text-white tabular-nums">{line.qty}</td>
+                  <td className="py-2 px-2 text-center text-slate-400">{line.unit}</td>
+                  <td className="py-2 px-4 text-[11px] text-slate-400">{line.derivation}</td>
                 </tr>
               ))}
             </tbody>

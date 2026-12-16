@@ -25,8 +25,28 @@ function parseImageDataUrl(rawImage: string): { mimeType: string; cleanBase64: s
 }
 
 
-const VALID_CATEGORIES = new Set(['light_switch', 'shutter', 'ac', 'gateway', 'unknown'] as const);
-type RawCategory = 'light_switch' | 'shutter' | 'ac' | 'gateway' | 'unknown';
+// The project legend: switches and dimmers are controls, sockets are load points.
+const VALID_CATEGORIES = new Set([
+  'light_switch',
+  'dimmer',
+  'double_dimmer',
+  'shutter',
+  'ac',
+  'gateway',
+  'light_socket',
+  'floor_light_socket',
+  'unknown',
+] as const);
+type RawCategory =
+  | 'light_switch'
+  | 'dimmer'
+  | 'double_dimmer'
+  | 'shutter'
+  | 'ac'
+  | 'gateway'
+  | 'light_socket'
+  | 'floor_light_socket'
+  | 'unknown';
 
 export type RawWay = 'oneWay' | 'twoWay';
 
@@ -286,6 +306,261 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
     const { mimeType, cleanBase64 } = parsedImage;
     const analysisMode = mode === 'legend' || mode === 'quadrant' ? mode : 'full';
 
+    // MODE 0: MARKS — the counting path for images.
+    //
+    // The model does not count and does not guess pixels. It names the numbered grid cell each
+    // symbol sits in, we turn cells into positions, the browser draws the marks on the drawing
+    // and the count is simply the number of marks the user kept. One request per page.
+    if (mode === 'marks') {
+      const gridIn = body?.grid && typeof body.grid === 'object' ? body.grid : {};
+      const cols = Math.min(20, Math.max(2, Math.round(Number(gridIn.cols) || 12)));
+      const rows = Math.min(20, Math.max(2, Math.round(Number(gridIn.rows) || 9)));
+      const lastColumn = String.fromCharCode(65 + cols - 1);
+
+      const marksPrompt = `You are an expert electrical CAD engineer reading a floor plan (${fileName}, page ${Number(pageNumber) || 1}).
+
+THE NUMBERED GRID
+This image has a grid drawn on it: ${cols} columns lettered A..${lastColumn} from left to right, and ${rows} rows numbered 1..${rows} from top to bottom. Every cell carries its own label in its top-left corner (for example D4).
+
+YOUR TASK
+Find every switch and control symbol on the sheet and report WHERE each one is. One entry per symbol. Do not count anything, do not total anything, do not write notes, and do not estimate pixel positions: the cell id is the only position you report.
+
+THE PROJECT SYMBOL LEGEND
+- Circle with 1, 2 or 3 short parallel strokes (ticks) on a stem = a light switch. The number of ticks IS the gang count.
+- Hollow/white circle = one-way. Solid filled circle = two-way. Same tick rule.
+- A circle drawn inside a circle = dimmer.
+- Two circles side by side = double dimmer.
+- A triangle = light socket (a load point, still report it).
+- A triangle inside a square = floor light socket (a load point, still report it).
+- Shutter/blind/curtain switch, AC thermostat or gateway/hub: only when the symbol is explicit or labelled.
+
+FOR EACH SYMBOL RETURN
+- cell: the grid cell that contains it, letter and number (for example "D4"). Required.
+- category: light_switch, dimmer, double_dimmer, light_socket, floor_light_socket, shutter, ac, gateway, or unknown.
+- ticks: how many parallel strokes the symbol shows (1 to 4), or null when there are none or you cannot tell.
+- filled: true when the circle is solid, false when it is hollow, null when the symbol has no circle.
+- room: the room name printed on the sheet for that cell (for example "Master Bedroom"), copied as written. Use "Unassigned" when the sheet does not name the room around that cell. Never invent a room name.
+
+RULES THAT MATTER
+- One entry per symbol, even when several symbols share one cell.
+- Wall lights (a half circle with two short lines), door swings, furniture, dimension marks and hatching are NOT switches. Do not report them.
+- If you can see a switch-like symbol but cannot classify it, report it as "unknown" with its cell rather than dropping it.
+- An empty list is a valid answer when the sheet has no switch symbols. Never invent a cell that holds no symbol.
+- Report every symbol once. Do not report the same symbol in two cells.
+
+Return JSON ONLY matching the schema.`;
+
+      const marksSchema = {
+        type: Type.OBJECT,
+        properties: {
+          marks: {
+            type: Type.ARRAY,
+            description: 'One entry per symbol seen on the sheet, in any order',
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                cell: {
+                  type: Type.STRING,
+                  description: `Grid cell id holding the symbol, letter A-${lastColumn} then row 1-${rows}, e.g. D4`,
+                },
+                category: {
+                  type: Type.STRING,
+                  enum: [
+                    'light_switch',
+                    'dimmer',
+                    'double_dimmer',
+                    'shutter',
+                    'ac',
+                    'gateway',
+                    'light_socket',
+                    'floor_light_socket',
+                    'unknown',
+                  ],
+                },
+                ticks: {
+                  type: Type.INTEGER,
+                  nullable: true,
+                  description: 'Number of parallel strokes on the symbol (1 to 4), or null',
+                },
+                filled: {
+                  type: Type.BOOLEAN,
+                  nullable: true,
+                  description: 'True when the circle is solid, false when hollow, null when there is no circle',
+                },
+                room: {
+                  type: Type.STRING,
+                  description: 'Room name printed on the sheet around that cell, or "Unassigned"',
+                },
+              },
+              required: ['cell', 'category'],
+            },
+          },
+          unreadable: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Areas of the sheet that could not be read, or empty',
+          },
+        },
+        required: ['marks'],
+      };
+
+      const marksCall = await runGeminiWithFallback({
+        apiKey,
+        contents: {
+          parts: [{ inlineData: { mimeType, data: cleanBase64 } }, { text: marksPrompt }],
+        },
+        responseSchema: marksSchema,
+        passLabel: 'analyze-drawing Marks',
+        contextTag: 'Sheet Marks',
+        hardAbortController,
+        hardDeadline,
+        requestStartedAt,
+      });
+
+      if ('busyError' in marksCall) {
+        return reply(503, { success: false, error: marksCall.busyError });
+      }
+
+      const marksText = marksCall.response.text;
+      if (!marksText || typeof marksText !== 'string' || !marksText.trim()) {
+        return reply(502, {
+          success: false,
+          error: 'The AI model returned an empty answer instead of symbol positions.',
+        });
+      }
+
+      let parsedMarks: any;
+      try {
+        parsedMarks = JSON.parse(stripJsonFences(marksText));
+      } catch {
+        return reply(502, {
+          success: false,
+          error: 'The AI model returned invalid JSON instead of symbol positions.',
+        });
+      }
+
+      const rawMarks: any[] = Array.isArray(parsedMarks?.marks) ? parsedMarks.marks : [];
+      const cellW = 100 / cols;
+      const cellH = 100 / rows;
+      const perCellCount = new Map<string, number>();
+      const unplaced: string[] = [];
+      const marks: AnalyzedDetection[] = [];
+
+      for (const raw of rawMarks) {
+        const cellRaw = String(raw?.cell ?? '').trim().toUpperCase();
+        const match = cellRaw.match(/^([A-Z])\s*-?\s*(\d{1,2})$/);
+        const col = match ? match[1].charCodeAt(0) - 65 : -1;
+        const row = match ? Number(match[2]) - 1 : -1;
+        if (!match || col < 0 || col >= cols || row < 0 || row >= rows) {
+          unplaced.push(`a symbol reported in an unknown cell "${cellRaw || 'blank'}"`);
+          continue;
+        }
+
+        const rawCat = String(raw?.category || 'unknown').toLowerCase();
+        const category: RawCategory = VALID_CATEGORIES.has(rawCat as RawCategory)
+          ? (rawCat as RawCategory)
+          : 'unknown';
+
+        const rawTicks =
+          typeof raw?.ticks === 'number' && Number.isFinite(raw.ticks) ? Math.round(raw.ticks) : null;
+        const ticks = rawTicks !== null && rawTicks >= 1 && rawTicks <= 4 ? rawTicks : null;
+        const filled = typeof raw?.filled === 'boolean' ? raw.filled : null;
+
+        const isSwitchLike = category === 'light_switch';
+        const gangCount = isSwitchLike ? ticks : null;
+        const way: RawWay | null = isSwitchLike
+          ? filled === null
+            ? null
+            : filled
+            ? 'twoWay'
+            : 'oneWay'
+          : null;
+
+        // Several symbols can share a cell: spread them a little inside it so each mark stays
+        // clickable, in a fixed pattern so the same answer always draws the same picture.
+        const key = `${col}:${row}`;
+        const slot = perCellCount.get(key) ?? 0;
+        perCellCount.set(key, slot + 1);
+        const offsets = [
+          [0, 0],
+          [-0.24, 0],
+          [0.24, 0],
+          [0, -0.24],
+          [0, 0.24],
+          [-0.24, -0.24],
+          [0.24, 0.24],
+          [0.24, -0.24],
+          [-0.24, 0.24],
+        ];
+        const [ox, oy] = offsets[slot % offsets.length];
+        const xPercent = Number(
+          Math.min(99, Math.max(1, (col + 0.5) * cellW + ox * cellW)).toFixed(2)
+        );
+        const yPercent = Number(
+          Math.min(99, Math.max(1, (row + 0.5) * cellH + oy * cellH)).toFixed(2)
+        );
+
+        const label =
+          category === 'light_switch'
+            ? `${gangCount ?? '?'}-gang${way === 'twoWay' ? ' two-way' : way === 'oneWay' ? ' one-way' : ''} switch`
+            : category.replace(/_/g, ' ');
+
+        marks.push({
+          category,
+          gangCount,
+          strokeCount: ticks,
+          way,
+          label,
+          roomGuess: (() => {
+            const roomRaw: string = typeof (raw as any)?.room === 'string' ? String((raw as any).room).trim() : '';
+            return roomRaw.length > 0 && roomRaw.length <= 40 ? roomRaw : 'Unassigned';
+          })(),
+          xPercent,
+          yPercent,
+          needsReview: ticks === null || category === 'unknown',
+          notes: `Model placed this symbol in cell ${cellRaw}.`,
+        });
+      }
+
+      const unreadable: string[] = Array.isArray(parsedMarks?.unreadable)
+        ? parsedMarks.unreadable.map((u: any) => String(u).trim()).filter(Boolean)
+        : [];
+      if (unplaced.length > 0) {
+        unreadable.push(`${unplaced.length} symbol(s) the model could not place on the grid`);
+      }
+
+      const summary = marks.reduce(
+        (acc, m) => {
+          if (m.category === 'light_switch') {
+            acc.switches += 1;
+            acc.gangs += m.gangCount ?? 0;
+          }
+          return acc;
+        },
+        { switches: 0, gangs: 0 }
+      );
+
+      const drawingNotes = [
+        `Read by the AI as symbol positions on a ${cols}x${rows} grid, then counted from the marks: ` +
+          `${summary.switches} switch mark(s), ${summary.gangs} gang(s).`,
+        unreadable.length > 0 ? `Unreadable: ${unreadable.join('; ')}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+
+      return reply(200, {
+        success: true,
+        model: marksCall.answeredModel,
+        detections: marks,
+        building: { wallThicknessNote: 'Not stated on plan', dimensions: [] },
+        unreadable,
+        drawingNotes,
+        detectedRooms: [],
+        marksMode: true,
+        grid: { cols, rows },
+      });
+    }
+
     // MODE 1: LEGEND & SHEET TYPE ONLY (Call 1 of 5)
     if (analysisMode === 'legend') {
       const legendPrompt = `You are an expert electrical and smart-home CAD engineer inspecting a full architectural floor plan sheet (${String(fileName)}, page ${Number(pageNumber) || 1}).
@@ -454,23 +729,28 @@ Strict instructions:
    - Use the sheet legend context above (and any legend visible in THIS image) to interpret every symbol.
    - IMPORTANT: Wall light switch symbols are often NOT listed in the sheet's legend block. Even if the legend does NOT list switches, scan EVERY doorway, door swing, entrance, corridor, bathroom, and room wall in THIS image from top-left to bottom-right.
 
-2. STANDARD SWITCH LEGEND — READ LOCATION, STROKE COUNT, CIRCLE FILL & ONE-SENTENCE NOTE IN ONE PASS:
-   - Wall light switch symbol: a small circle with ONE or TWO straight stems extending from it, each stem ending in a small fan of 1 to 4 short parallel strokes (ticks).
-   - For EVERY switch symbol you see:
-     * Read strokeCount directly on THIS image: count the short parallel strokes at the end of each stem (1 to 4).
-     * Set gangCount equal to strokeCount (1, 2, 3, or 4).
-     * Read the circle fill for way:
-       - Hollow or white circle -> way: "oneWay"
-       - Filled solid black/dark circle -> way: "twoWay"
-     * Write ONE concise sentence in "note" describing what you saw on that symbol (circle fill, stem count, and number of parallel strokes — e.g. "Hollow one-way circle with one stem ending in 3 parallel strokes.").
-     * If you see a circle-and-stem switch symbol but cannot clearly read the parallel stroke count, ALWAYS still include it with category "light_switch", strokeCount: null, gangCount: null, needsReview: true, and describe what was visible in "note". Never skip a visible switch symbol!
-   - Dimmers:
-     * Single small ringed circle (concentric double ring) -> category "light_switch", strokeCount 1, gangCount 1, label "Dimmer Switch".
-     * Two circles side by side with no stem -> category "light_switch", strokeCount 2, gangCount 2, label "Double Dimmer Switch".
-   - NEVER COUNT LIGHT POINTS AS SWITCHES:
-     * A triangle with a line is a light socket (lighting point). NEVER count it as a switch.
-     * A square with a diagonal arrow is a floor light socket. NEVER count it as a switch.
-     * Ignore ceiling lights, downlights, wall sconces, and regular power sockets.
+2. THE PROJECT SYMBOL LEGEND — read every symbol against this table exactly:
+   - LIGHT SOCKET: a triangle. FLOOR LIGHT SOCKET: a triangle inside a square.
+     These are LOAD POINTS, not switches. Report them as category "light_socket" or
+     "floor_light_socket" with gangCount: null, strokeCount: null, way: null. NEVER add them to a
+     switch gang count.
+   - SINGLE / DOUBLE / TRIPLE GANG SWITCH: an OPEN (hollow/white) circle with a stem that ends in
+     1, 2 or 3 short parallel ticks.
+       * gangCount = strokeCount = the number of ticks (1, 2 or 3).
+       * way = "oneWay" because the circle is open.
+   - SINGLE / DOUBLE / TRIPLE TWO WAY SWITCH: the same symbol with a FILLED (solid black/dark)
+     circle.
+       * gangCount = strokeCount = the number of ticks (1, 2 or 3).
+       * way = "twoWay" because the circle is filled. The fill is the only difference, so look at
+         the inside of the circle carefully.
+   - DIMMER: a circle inside a circle (concentric rings), no stem.
+       * category "dimmer", gangCount: null, strokeCount: null, way: null.
+   - DOUBLE DIMMER: two circles side by side, no stem.
+       * category "double_dimmer", gangCount: null, strokeCount: null, way: null.
+   - If a circle-and-stem symbol is visible but the tick count cannot be read, still report it as
+     "light_switch" with strokeCount: null, gangCount: null, needsReview: true.
+   - NEVER count ceiling lights, downlights, wall sconces, power sockets or anything else as a
+     switch. Only the symbols in this legend are reported.
 
 3. OTHER CONTROL DEVICES:
    - Shutter switches are NOT in the standard legend. Only report category "shutter" when an explicit shutter/blind/curtain switch symbol (from the sheet legend or clearly labeled) is clearly present.
@@ -519,8 +799,19 @@ Return JSON ONLY matching the schema.`;
             properties: {
               category: {
                 type: Type.STRING,
-                enum: ['light_switch', 'shutter', 'ac', 'gateway', 'unknown'],
-                description: 'Device category: light_switch, shutter, ac, gateway, or unknown',
+                enum: [
+                  'light_switch',
+                  'dimmer',
+                  'double_dimmer',
+                  'shutter',
+                  'ac',
+                  'gateway',
+                  'light_socket',
+                  'floor_light_socket',
+                  'unknown',
+                ],
+                description:
+                  'light_switch = open or filled circle with 1-3 ticks; dimmer = circle inside a circle; double_dimmer = two circles side by side; light_socket = triangle; floor_light_socket = triangle inside a square; shutter/ac/gateway as labelled; unknown',
               },
               gangCount: {
                 type: Type.INTEGER,
@@ -752,20 +1043,29 @@ Return JSON ONLY matching the schema.`;
 
       const hasUsableSheetPosition = xPercent !== null && yPercent !== null;
 
-      const label =
-        typeof item.label === 'string' && item.label.trim()
-          ? item.label.trim()
-          : category === 'light_switch'
+      const defaultLabel =
+        category === 'light_switch'
           ? gangCount
             ? `${gangCount}-Gang ${way === 'twoWay' ? '2-Way ' : way === 'oneWay' ? '1-Way ' : ''}Light Switch`
             : 'Light Switch (Gang Unclear)'
+          : category === 'dimmer'
+          ? 'Dimmer Switch'
+          : category === 'double_dimmer'
+          ? 'Double Dimmer Switch'
           : category === 'shutter'
           ? 'Motorized Shutter Switch'
           : category === 'ac'
           ? 'AC Thermostat / Controller'
           : category === 'gateway'
           ? 'Smart Gateway / Hub'
+          : category === 'light_socket'
+          ? 'Light Socket (load point)'
+          : category === 'floor_light_socket'
+          ? 'Floor Light Socket (load point)'
           : 'Unidentified Control Symbol';
+
+      const label =
+        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : defaultLabel;
 
       const roomGuess =
         typeof item.roomGuess === 'string' && item.roomGuess.trim()

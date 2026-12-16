@@ -1,4 +1,29 @@
-export type DeviceCategory = 'light_switch' | 'shutter_switch' | 'ac_control' | 'gateway' | 'unclassified';
+// Categories follow the project's own symbol legend:
+//   light_switch  - open circle with 1-3 ticks (single/double/triple gang, one-way)
+//   dimmer        - circle inside a circle
+//   double_dimmer - two circles side by side
+//   light_socket / floor_light_socket - a triangle (inside a square for the floor type). These are
+//   LOAD POINTS, not switches: they never add a gang and are not a device to supply.
+export type DeviceCategory =
+  | 'light_switch'
+  | 'dimmer'
+  | 'double_dimmer'
+  | 'shutter_switch'
+  | 'ac_control'
+  | 'gateway'
+  | 'light_socket'
+  | 'floor_light_socket'
+  | 'unclassified';
+
+/** Load points are counted for the plan, never as a smart device or a gang. */
+export function isLoadPoint(category: DeviceCategory): boolean {
+  return category === 'light_socket' || category === 'floor_light_socket';
+}
+
+/** Every category that is a physical smart device to supply and install. */
+export function isSmartDevice(category: DeviceCategory): boolean {
+  return !isLoadPoint(category);
+}
 
 export type ReviewStatus = 'unreviewed' | 'approved' | 'modified' | 'flagged';
 
@@ -9,7 +34,7 @@ export type ReviewStatus = 'unreviewed' | 'approved' | 'modified' | 'flagged';
 export type DetectionSource = 'ai' | 'manual' | 'ai_vision' | 'cad_vector' | 'local';
 
 // Which engine produced a drawing's detections.
-export type AnalysisPath = 'dxf' | 'gemini' | 'local';
+export type AnalysisPath = 'dxf' | 'gemini' | 'local' | 'vector';
 
 export type SmartProtocol = 'wifi' | 'zigbee' | 'matter' | 'thread';
 
@@ -130,6 +155,14 @@ export interface DrawingFile {
   status: 'uploaded' | 'analyzing' | 'analyzed' | 'error';
   errorMessage?: string;
   dataUrl?: string; // Data URL or base64
+  imageWidth?: number; // Pixel width of dataUrl, used to keep RF distances to scale
+  imageHeight?: number; // Pixel height of dataUrl
+  /**
+   * Height / width of the coordinate space the detection x/y values live in. For a raster page
+   * that is the pixel aspect; for DXF it is the aspect of the drawing extents, which is what the
+   * normalised coordinates were derived from. Used so RF distances keep their real proportions.
+   */
+  coordinateAspect?: number;
   layers?: string[];
   activeLayers?: string[];
   uploadedAt: number;
@@ -195,6 +228,14 @@ export interface DeviceCountSummary {
   gateways: {
     totalUnits: number;
   };
+  dimmers: {
+    totalUnits: number;
+    doubleUnits: number;
+  };
+  lightPoints: {
+    socketUnits: number;
+    floorSocketUnits: number;
+  };
   unclassified: {
     totalUnits: number;
   };
@@ -216,6 +257,8 @@ export interface RoomBreakdownRow {
   shutters: number;
   acControls: number;
   gateways: number;
+  dimmers: number;
+  lightPoints: number;
   unclassified: number;
   totalDevices: number;
   totalLightingGangs: number;
@@ -236,6 +279,8 @@ export interface FloorBreakdownRow {
   shutters: number;
   acControls: number;
   gateways: number;
+  dimmers: number;
+  lightPoints: number;
   unclassified: number;
   totalDevices: number;
   zigbeeHubs: number;

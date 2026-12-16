@@ -1,10 +1,13 @@
 import * as pdfjsLib from 'pdfjs-dist';
+// Bundled worker: the old CDN URL meant every PDF upload depended on a third-party request,
+// which is not "offline" and failed silently behind a blocked CDN.
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import DxfParser from 'dxf-parser';
 import { DeviceDetection } from '../types';
+import { extractVectorSymbols, VectorSymbol } from '../utils/vectorPdf';
 
-// Configure PDF.js worker
 if (typeof window !== 'undefined') {
-  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 }
 
 export interface ParsedDrawingResult {
@@ -14,10 +17,14 @@ export interface ParsedDrawingResult {
     dataUrl: string;
     width: number;
     height: number;
+    /** Symbols read straight from the page's linework. Empty when the page is a scan or a photo. */
+    vectorSymbols?: VectorSymbol[];
   }[];
   extractedDetections?: Partial<DeviceDetection>[];
   layers?: string[];
   notes?: string;
+  /** Height / width of the coordinate space the detections were normalised into. */
+  coordinateAspect?: number;
 }
 
 /**
@@ -54,19 +61,34 @@ export async function parsePdfFile(file: File): Promise<ParsedDrawingResult> {
         canvas,
       } as any).promise;
 
+      // Vector linework first: a CAD-exported page needs no model call at all.
+      let vectorSymbols: VectorSymbol[] = [];
+      try {
+        const operatorList = await page.getOperatorList();
+        vectorSymbols = extractVectorSymbols(operatorList as any, viewport, pdfjsLib.OPS as any);
+      } catch (err) {
+        console.warn('[pdf] vector extraction failed, the page will go to Gemini:', err);
+      }
+
       pages.push({
         pageNumber: pageNum,
         dataUrl: canvas.toDataURL('image/png'),
         width: viewport.width,
         height: viewport.height,
+        vectorSymbols,
       });
     }
   }
 
+  const vectorPages = pages.filter(p => (p.vectorSymbols?.length ?? 0) > 0).length;
   return {
     pageCount,
     pages,
-    notes: `Rendered ${pageCount} PDF page(s) at 200 DPI vector fidelity.`,
+    notes:
+      vectorPages > 0
+        ? `Read ${vectorPages} of ${pageCount} page(s) from the PDF linework (no API call); ` +
+          `${pageCount - vectorPages} page(s) are pictures and need Gemini.`
+        : `Rendered ${pageCount} PDF page(s) at 200 DPI. No vector linework found, so these pages are pictures.`,
   };
 }
 
@@ -100,6 +122,44 @@ export function matchDxfDevice(raw: string): DxfDeviceHit | null {
     strength: 2,
     matchedOn: value,
   });
+
+  // Load points and dimmers first: they are not switches and must never add a gang.
+  if (/FLOOR[_ -]*(LIGHT[_ -]*)?SOCKET|FLOOR[_ -]*LIGHT/.test(value)) {
+    return {
+      category: 'floor_light_socket',
+      gangCount: null,
+      subType: 'Floor Light Socket (load point)',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/LIGHT[_ -]*SOCKET|LIGHT[_ -]*POINT|SOCKET/.test(value)) {
+    return {
+      category: 'light_socket',
+      gangCount: null,
+      subType: 'Light Socket (load point)',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/DOUBLE[_ -]*DIMMER|DIMMER[_ -]*(2|DOUBLE|DUAL)|DIM[_ -]*2/.test(value)) {
+    return {
+      category: 'double_dimmer',
+      gangCount: null,
+      subType: 'Double Dimmer Switch',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/DIMMER|\bDIM\b/.test(value)) {
+    return {
+      category: 'dimmer',
+      gangCount: null,
+      subType: 'Dimmer Switch',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
 
   // 4 -> 1, most specific first. Word boundaries keep "S14" from reading as "S1".
   if (/\bS\s*-?\s*4\b|\bSW\s*-?\s*4\b|\bSWITCH\s*-?\s*4\b|\b4\s*-?\s*(G|GANG|GANGED)\b|\b4G\b/.test(value)) {
@@ -379,6 +439,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
     ],
     extractedDetections,
     layers,
+    coordinateAspect: spanY / spanX,
     notes:
       `Parsed DXF vector geometry offline (${entities.length} entities, ${layers.length} layers, ` +
       `${extractedDetections.length} device symbol(s)).`,

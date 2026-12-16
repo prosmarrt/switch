@@ -1,4 +1,42 @@
-import { DeviceDetection, DeviceCountSummary, RoomBreakdownRow, ZigbeeProjectConfig, ZigbeeHub } from '../types';
+import {
+  DeviceDetection,
+  DeviceCountSummary,
+  DrawingFile,
+  isLoadPoint,
+  RoomBreakdownRow,
+  ZigbeeProjectConfig,
+  ZigbeeHub,
+} from '../types';
+
+/**
+ * Only a permanently powered device can repeat a mesh. A battery sensor or an unclassified
+ * symbol cannot, so it is not counted as a router (that used to inflate coverage).
+ */
+export function isMeshRouter(detection: DeviceDetection): boolean {
+  if (!detection.isZigbeeRouter) return false;
+  return (
+    detection.category === 'light_switch' ||
+    detection.category === 'shutter_switch' ||
+    detection.category === 'ac_control'
+  );
+}
+
+/**
+ * Detections are stored as 0..1000 across the width and 0..1000 down the height of the page,
+ * so one unit is a different number of metres vertically unless the page is square. This returns
+ * the vertical scale factor (page height / width) for each drawing.
+ */
+export function verticalScaleByDrawing(drawings: DrawingFile[] = []): Record<string, number> {
+  const map: Record<string, number> = {};
+  drawings.forEach(drawing => {
+    if (drawing.coordinateAspect && drawing.coordinateAspect > 0) {
+      map[drawing.id] = drawing.coordinateAspect;
+    } else if (drawing.imageWidth && drawing.imageHeight && drawing.imageWidth > 0) {
+      map[drawing.id] = drawing.imageHeight / drawing.imageWidth;
+    }
+  });
+  return map;
+}
 
 export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceCountSummary {
   const summary: DeviceCountSummary = {
@@ -24,6 +62,14 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
     gateways: {
       totalUnits: 0,
     },
+    dimmers: {
+      totalUnits: 0,
+      doubleUnits: 0,
+    },
+    lightPoints: {
+      socketUnits: 0,
+      floorSocketUnits: 0,
+    },
     unclassified: {
       totalUnits: 0,
     },
@@ -36,7 +82,10 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
   };
 
   for (const item of detections) {
-    summary.totals.totalPhysicalDevices++;
+    // A light socket is a load point on the plan, not a smart device to supply.
+    if (!isLoadPoint(item.category)) {
+      summary.totals.totalPhysicalDevices++;
+    }
 
     if (item.status === 'approved') summary.totals.totalApproved++;
     else if (item.status === 'unreviewed') summary.totals.totalUnreviewed++;
@@ -96,6 +145,15 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
       summary.acControls.breakdownByType[typeKey] = (summary.acControls.breakdownByType[typeKey] || 0) + 1;
     } else if (item.category === 'gateway') {
       summary.gateways.totalUnits++;
+    } else if (item.category === 'dimmer') {
+      summary.dimmers.totalUnits++;
+    } else if (item.category === 'double_dimmer') {
+      summary.dimmers.totalUnits++;
+      summary.dimmers.doubleUnits++;
+    } else if (item.category === 'light_socket') {
+      summary.lightPoints.socketUnits++;
+    } else if (item.category === 'floor_light_socket') {
+      summary.lightPoints.floorSocketUnits++;
     } else {
       summary.unclassified.totalUnits++;
     }
@@ -121,6 +179,8 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
         shutters: 0,
         acControls: 0,
         gateways: 0,
+        dimmers: 0,
+        lightPoints: 0,
         unclassified: 0,
         totalDevices: 0,
         totalLightingGangs: 0,
@@ -155,6 +215,10 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
       row.acControls++;
     } else if (item.category === 'gateway') {
       row.gateways++;
+    } else if (item.category === 'dimmer' || item.category === 'double_dimmer') {
+      row.dimmers++;
+    } else if (item.category === 'light_socket' || item.category === 'floor_light_socket') {
+      row.lightPoints++;
     } else {
       row.unclassified++;
     }
@@ -220,7 +284,8 @@ export function collectCoordinatorHubs(
  */
 export function calculateZigbeeMeshStatus(
   detections: DeviceDetection[],
-  config: ZigbeeProjectConfig
+  config: ZigbeeProjectConfig,
+  drawings: DrawingFile[] = []
 ) {
   const { indoorRadiusMeters, wallType, drawingScaleWidthMeters } = config;
   const coordinators = collectCoordinatorHubs(detections, config.hubs);
@@ -233,6 +298,8 @@ export function calculateZigbeeMeshStatus(
 
   // Real meters per normalized coordinate unit (1000 width = drawingScaleWidthMeters)
   const metersPerUnit = drawingScaleWidthMeters / 1000;
+  const verticalScale = verticalScaleByDrawing(drawings);
+  const scaleFor = (drawingId: string) => verticalScale[drawingId] ?? 1;
 
   // Effective normalized radius
   const normalizedRadius = effectiveRadiusMeters / metersPerUnit;
@@ -256,8 +323,9 @@ export function calculateZigbeeMeshStatus(
 
     for (const hub of hubs) {
       if (hub.drawingId !== device.drawingId || hub.pageNumber !== device.pageNumber) continue;
+      const dyScale = metersPerUnit * scaleFor(device.drawingId);
       const dx = (device.x - hub.x) * metersPerUnit;
-      const dy = (device.y - hub.y) * metersPerUnit;
+      const dy = (device.y - hub.y) * dyScale;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist < minDistanceToHub) {
         minDistanceToHub = dist;
@@ -268,12 +336,13 @@ export function calculateZigbeeMeshStatus(
     let minDistanceToRouter = Infinity;
     for (const other of detections) {
       if (other.id === device.id) continue;
-      if (!other.isZigbeeRouter) continue;
+      if (!isMeshRouter(other)) continue;
       if (other.x === null || other.y === null) continue;
       if (other.drawingId !== device.drawingId || other.pageNumber !== device.pageNumber) continue;
 
+      const dyScale = metersPerUnit * scaleFor(device.drawingId);
       const dx = (device.x - other.x) * metersPerUnit;
-      const dy = (device.y - other.y) * metersPerUnit;
+      const dy = (device.y - other.y) * dyScale;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist < minDistanceToRouter) {
         minDistanceToRouter = dist;
@@ -406,6 +475,8 @@ export function calculateFloorBreakdown(
     let shutters = 0;
     let acControls = 0;
     let gateways = 0;
+    let dimmers = 0;
+    let lightPoints = 0;
     let unclassified = 0;
 
     for (const d of floorDetections) {
@@ -435,6 +506,10 @@ export function calculateFloorBreakdown(
         acControls++;
       } else if (d.category === 'gateway') {
         gateways++;
+      } else if (d.category === 'dimmer' || d.category === 'double_dimmer') {
+        dimmers++;
+      } else if (d.category === 'light_socket' || d.category === 'floor_light_socket') {
+        lightPoints++;
       } else {
         unclassified++;
       }
@@ -455,8 +530,10 @@ export function calculateFloorBreakdown(
       shutters,
       acControls,
       gateways,
+      dimmers,
+      lightPoints,
       unclassified,
-      totalDevices: floorDetections.length,
+      totalDevices: floorDetections.filter(d => !isLoadPoint(d.category)).length,
       zigbeeHubs: floorHubs.length + gateways,
     };
   });

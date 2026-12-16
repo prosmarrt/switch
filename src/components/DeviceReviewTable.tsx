@@ -64,6 +64,18 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
       if (categoryFilter === '3_gang' && (item.category !== 'light_switch' || item.gangCount !== 3)) return false;
       if (categoryFilter === '4_gang' && (item.category !== 'light_switch' || item.gangCount !== 4)) return false;
       if (categoryFilter === 'shutters' && item.category !== 'shutter_switch') return false;
+      if (
+        categoryFilter === 'dimmers' &&
+        item.category !== 'dimmer' &&
+        item.category !== 'double_dimmer'
+      )
+        return false;
+      if (
+        categoryFilter === 'light_points' &&
+        item.category !== 'light_socket' &&
+        item.category !== 'floor_light_socket'
+      )
+        return false;
       if (categoryFilter === 'ac_control' && item.category !== 'ac_control') return false;
       if (categoryFilter === 'gateway' && item.category !== 'gateway') return false;
       if (categoryFilter === 'unclassified' && item.category !== 'unclassified') return false;
@@ -174,6 +186,8 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
             <option value="3_gang">3-Gang Light Switches</option>
             <option value="4_gang">4-Gang Light Switches</option>
             <option value="shutters">Shutter Switches</option>
+            <option value="dimmers">Dimmers</option>
+            <option value="light_points">Light Sockets (loads)</option>
             <option value="ac_control">AC Controllers</option>
             <option value="gateway">Smart Gateways / Hubs</option>
             <option value="unclassified">Unclassified / Flagged</option>
@@ -346,6 +360,10 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
                                 ? 'bg-amber-400'
                                 : item.category === 'gateway'
                                 ? 'bg-purple-400'
+                                : item.category === 'dimmer' || item.category === 'double_dimmer'
+                                ? 'bg-fuchsia-400'
+                                : item.category === 'light_socket' || item.category === 'floor_light_socket'
+                                ? 'bg-slate-400'
                                 : 'bg-rose-400'
                             }`}
                           />

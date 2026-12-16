@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Project, DeviceDetection, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
+import { buildInstallationPlan } from '../utils/installationPlan';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from './smartHardwareConfig';
 
 export async function exportProjectToPdfReport(project: Project): Promise<void> {
@@ -16,7 +17,26 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
 
   const summary = calculateDeviceSummaries(project.detections);
   const roomRows = calculateRoomBreakdown(project.detections);
-  const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig);
+  const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig, project.drawings);
+
+  /**
+   * How trustworthy a gang row is, taken from the review state of the devices behind it.
+   * "Confirmed" is only printed when every unit of that row was actually approved.
+   */
+  const reviewLabel = (predicate: (device: any) => boolean): string => {
+    const matching = project.detections.filter(predicate);
+    if (matching.length === 0) return '—';
+    // A local estimate is never a confirmed figure, however the row is counted.
+    if (matching.some(device => device.source === 'local')) return 'Approximate (local)';
+    const pending = matching.filter(
+      device => device.needsReview || device.status !== 'approved'
+    ).length;
+    return pending === 0 ? 'Confirmed' : `${pending} to review`;
+  };
+
+  const localDetectionCount = project.detections.filter(d => d.source === 'local').length;
+
+
   const floorRows = calculateFloorBreakdown(
     project.floors,
     project.detections,
@@ -115,18 +135,32 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     startY: yPos,
     head: [['Device Category', 'Consolidated Physical Units', 'Total Gangs / Channels', 'Verification Status']],
     body: [
-      [`1-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.oneGang.units} units`, `${summary.lighting.oneGang.gangs} gangs (1×1)`, 'Confirmed'],
-      [`2-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.twoGang.units} units`, `${summary.lighting.twoGang.gangs} gangs (2×2)`, 'Confirmed'],
-      [`3-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.threeGang.units} units`, `${summary.lighting.threeGang.gangs} gangs (3×3)`, 'Confirmed'],
-      [`4-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.fourGang.units} units`, `${summary.lighting.fourGang.gangs} gangs (4×4)`, 'Confirmed'],
+      [`1-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.oneGang.units} units`, `${summary.lighting.oneGang.gangs} gangs (1×1)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 1)],
+      [`2-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.twoGang.units} units`, `${summary.lighting.twoGang.gangs} gangs (2×2)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 2)],
+      [`3-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.threeGang.units} units`, `${summary.lighting.threeGang.gangs} gangs (3×3)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 3)],
+      [`4-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.fourGang.units} units`, `${summary.lighting.fourGang.gangs} gangs (4×4)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 4)],
       [
         'TOTAL LIGHTING SWITCHES',
         `${summary.lighting.totalUnits} switches`,
         `${summary.lighting.totalGangs} lighting gangs`,
-        '100% Gangs Accounted',
+        summary.totals.totalUnreviewed + summary.totals.totalFlagged > 0
+          ? `${summary.totals.totalUnreviewed + summary.totals.totalFlagged} device(s) still to review`
+          : 'All devices reviewed',
       ],
-      ['Motorized Shutter Switches', `${summary.shutters.totalUnits} units`, `${summary.shutters.totalUnits} shutter channels`, 'Verified'],
-      ['AC Control Units', `${summary.acControls.totalUnits} units`, `${summary.acControls.totalUnits} controlled AC units`, 'Verified'],
+      [
+        'Dimmer Switches',
+        `${summary.dimmers.totalUnits} units`,
+        `${summary.dimmers.doubleUnits} of them double`,
+        reviewLabel(d => d.category === 'dimmer' || d.category === 'double_dimmer'),
+      ],
+      [
+        'Light Sockets (load points, not devices)',
+        `${summary.lightPoints.socketUnits + summary.lightPoints.floorSocketUnits} points`,
+        `${summary.lightPoints.socketUnits} socket, ${summary.lightPoints.floorSocketUnits} floor socket`,
+        'Load only',
+      ],
+      ['Motorized Shutter Switches', `${summary.shutters.totalUnits} units`, `${summary.shutters.totalUnits} shutter channels`, reviewLabel(d => d.category === 'shutter_switch')],
+      ['AC Control Units', `${summary.acControls.totalUnits} units`, `${summary.acControls.totalUnits} controlled AC units`, reviewLabel(d => d.category === 'ac_control')],
       [`${SMART_PROTOCOLS[activeProtocol].shortName} Gateways / Infra`, infraUnitsLabel, `${summary.totals.totalPhysicalDevices} smart nodes`, gatewaysFoundOnPlan > 0 ? 'Found on plan' : 'Network Sizing'],
       ['Unclassified / In Review', `${summary.unclassified.totalUnits} units`, 'Pending classification', summary.unclassified.totalUnits > 0 ? 'Action Required' : 'Cleared'],
     ],
@@ -205,6 +239,21 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
 
   yPos = (doc as any).lastAutoTable.finalY + 8;
 
+  if (localDetectionCount > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(180, 83, 9);
+    const warningLines = doc.splitTextToSize(
+      `WARNING: ${localDetectionCount} of these ${project.detections.length} device(s) come from the approximate ` +
+        `local counter (offline estimate), not from a read of the drawing. They are marked ` +
+        `"Approximate (local)" and must be confirmed before this report is quoted.`,
+      pageWidth - margin * 2
+    );
+    doc.text(warningLines, margin, yPos);
+    yPos += warningLines.length * 4 + 4;
+    doc.setTextColor(15, 23, 42);
+  }
+
   // Check page overflow before Section 3
   if (yPos > pageHeight - 65) {
     doc.addPage();
@@ -231,10 +280,37 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     [sku2G.sku, sku2G.title, sku2G.techStandard, `${summary.lighting.twoGang.units}`, sku2G.unit],
     [sku3G.sku, sku3G.title, sku3G.techStandard, `${summary.lighting.threeGang.units}`, sku3G.unit],
     [sku4G.sku, sku4G.title, sku4G.techStandard, `${summary.lighting.fourGang.units}`, sku4G.unit],
+    [
+      getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1).sku,
+      getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1).title,
+      getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1).techStandard,
+      `${summary.dimmers.totalUnits}`,
+      'PCS',
+    ],
     [skuSht.sku, skuSht.title, skuSht.techStandard, `${summary.shutters.totalUnits}`, skuSht.unit],
     [skuAc.sku, skuAc.title, skuAc.techStandard, `${summary.acControls.totalUnits}`, skuAc.unit],
-    [skuGw.sku, skuGw.title, skuGw.techStandard, `${infraUnits}`, skuGw.unit],
+    [
+      skuGw.sku,
+      skuGw.title,
+      skuGw.techStandard,
+      `${Math.max(infraUnits, gatewaysFoundOnPlan)}`,
+      skuGw.unit,
+    ],
   ];
+
+  if (localDetectionCount > 0) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(180, 83, 9);
+    const bomWarning = doc.splitTextToSize(
+      `This bill of materials includes quantities from the approximate local counter ` +
+        `(${localDetectionCount} device(s)). Do not order against it until those items are confirmed.`,
+      pageWidth - margin * 2
+    );
+    doc.text(bomWarning, margin, yPos);
+    yPos += bomWarning.length * 4 + 2;
+    doc.setTextColor(15, 23, 42);
+  }
 
   autoTable(doc, {
     startY: yPos,
@@ -312,8 +388,21 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
           : 'Place additional gateway / AP on upper/lower floors',
       ],
       ['RF Coverage Radius', `${project.zigbeeConfig.indoorRadiusMeters} meters`, `Effective attenuated reach: ${zigbeeStatus.effectiveRadiusMeters}m (${project.zigbeeConfig.wallType})`],
+      [
+        'Drawing Scale Used',
+        `${project.zigbeeConfig.drawingScaleWidthMeters || 25} m across the sheet`,
+        'Distances are read from this scale and the page proportions. Set the real width in the planner before quoting coverage.',
+      ],
       ['RF Signal Health & Coverage', `${zigbeeStatus.coveragePercentage}% devices covered`, `${zigbeeStatus.inRangeCount} nodes reachable, ${zigbeeStatus.deadZoneCount} dead-zone warnings`],
-      ['Mains-Powered Mesh Nodes', `${project.detections.filter(d => d.isZigbeeRouter).length} units`, activeProtocol === 'wifi' ? 'Direct Wi-Fi client connection to designated AP SSID' : 'Line-powered nodes act as active repeaters for whole-building reliability'],
+      [
+        'Mains-Powered Mesh Nodes',
+        `${project.detections.filter(
+          d =>
+            d.isZigbeeRouter &&
+            (d.category === 'light_switch' ||
+              d.category === 'shutter_switch' ||
+              d.category === 'ac_control')
+        ).length} units`, activeProtocol === 'wifi' ? 'Direct Wi-Fi client connection to designated AP SSID' : 'Line-powered nodes act as active repeaters for whole-building reliability'],
     ],
     theme: 'grid',
     headStyles: {
@@ -382,6 +471,129 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     margin: { left: margin, right: margin },
   });
 
+  // Section 6: Installation plan — what to install, per room, with the arithmetic shown
+  const plan = buildInstallationPlan(project.detections, {
+    protocol: activeProtocol,
+    hardware: activeHardware,
+    drawings: project.drawings,
+    config: project.zigbeeConfig,
+    floors: project.floors?.map(f => ({ id: f.id, name: f.name })),
+  });
+
+  yPos = (doc as any).lastAutoTable.finalY + 10;
+  if (yPos > pageHeight - 60) {
+    doc.addPage();
+    yPos = 18;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(15, 23, 42);
+  doc.text(
+    `6. Installation Plan — ${
+      plan.architecture === 'knx_panel'
+        ? 'KNX-style panel (keys, actuators, bus)'
+        : plan.architecture === 'wifi'
+        ? 'Wi-Fi modules and access points'
+        : 'Wireless modules'
+    }`,
+    margin,
+    yPos
+  );
+  yPos += 4;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(
+    `${plan.totals.units} device(s) across ${plan.rooms.length} room(s), ${plan.totals.gangs} gang(s). ` +
+      (plan.architecture === 'knx_panel'
+        ? `${plan.totals.keypads} keypad(s), ${plan.totals.actuatorChannels} actuator channel(s), ` +
+          `${plan.totals.busPowerSupplies} bus power supply(ies), ${plan.totals.busCableMeters} m bus cable.`
+        : `${plan.totals.modules} module(s), ${plan.totals.gateways} gateway(s)` +
+          (plan.architecture === 'wifi' ? `, ${plan.totals.accessPoints} access point(s)` : '') +
+          '.'),
+    margin,
+    yPos
+  );
+  yPos += 5;
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [[
+      'Room',
+      'Floor',
+      'Devices',
+      'Gangs',
+      plan.architecture === 'knx_panel' ? 'Keypads / channels' : 'Modules',
+      'Devices in the room (mark @ wall side)',
+    ]],
+    body: plan.rooms.map(room => [
+      room.room,
+      room.floor,
+      `${room.units}`,
+      `${room.gangs}`,
+      plan.architecture === 'knx_panel' ? `${room.keypads} / ${room.actuatorChannels}` : `${room.modules}`,
+      room.devices.map(d => `${d.mark}${d.wallSide !== 'Unassigned' ? ` @${d.wallSide}` : ''}`).join(', '),
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: [2, 132, 199], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: [30, 41, 59] },
+    columnStyles: { 0: { fontStyle: 'bold' }, 5: { fontSize: 6.5 } },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: margin, right: margin },
+  });
+
+  yPos = (doc as any).lastAutoTable.finalY + 8;
+  if (yPos > pageHeight - 50) {
+    doc.addPage();
+    yPos = 18;
+  }
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Item Code', 'Description', 'Qty', 'Unit', 'How this number is reached']],
+    body: plan.boq.map(line => [line.code, line.description, `${line.qty}`, line.unit, line.derivation]),
+    theme: 'grid',
+    headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: [30, 41, 59] },
+    columnStyles: {
+      0: { fontStyle: 'bold', textColor: [3, 105, 161] },
+      2: { halign: 'center', fontStyle: 'bold' },
+      3: { halign: 'center' },
+      4: { fontSize: 6.5, textColor: [71, 85, 105] },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: margin, right: margin },
+  });
+
+  if (plan.accessPoints.length > 0) {
+    yPos = (doc as any).lastAutoTable.finalY + 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Access point positions', margin, yPos);
+    yPos += 4;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    for (const ap of plan.accessPoints) {
+      doc.text(
+        `${ap.label}: ${ap.room} — x ${ap.x}, y ${ap.y} page units, reach ${ap.radiusMeters} m` +
+          (ap.coversDevices > 0 ? `, about ${ap.coversDevices} device(s) covered` : ''),
+        margin,
+        yPos
+      );
+      yPos += 3.6;
+    }
+  }
+
+  yPos = Math.max(yPos, (doc as any).lastAutoTable.finalY) + 6;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  const planNotes = doc.splitTextToSize(plan.notes.join(' '), pageWidth - margin * 2);
+  doc.text(planNotes, margin, yPos);
+
   // Appendix / Annotated Drawings for ALL Floors
   if (project.reportSettings.includeDrawings && project.drawings.length > 0) {
     project.drawings.forEach((drawing, index) => {
@@ -408,7 +620,8 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       doc.setTextColor(148, 163, 184);
       doc.text(`File: ${drawing.name} · Format: ${drawing.fileType.toUpperCase()}`, margin, 18);
 
-      const floorDetections = project.detections.filter(d => d.drawingId === drawing.id || (floorObj && d.floorId === floorObj.id));
+      // Devices shown on this sheet only; the floor total is printed in the floor table instead.
+      const floorDetections = project.detections.filter(d => d.drawingId === drawing.id);
 
       try {
         const imgData = drawing.dataUrl;

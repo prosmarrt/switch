@@ -697,6 +697,8 @@ export default function App() {
   const handleDirectUploadToFloor = async (floorId: string, file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase();
     let dataUrl = '';
+    let imageWidth: number | undefined;
+    let imageHeight: number | undefined;
     if (['png', 'jpg', 'jpeg', 'webp'].includes(ext || '')) {
       const reader = new FileReader();
       dataUrl = await new Promise<string>((resolve) => {
@@ -706,6 +708,8 @@ export default function App() {
     } else if (ext === 'pdf') {
       const parsed = await parsePdfFile(file);
       dataUrl = parsed.pages[0]?.dataUrl || '';
+      imageWidth = parsed.pages[0]?.width;
+      imageHeight = parsed.pages[0]?.height;
     }
     const newDrawing: DrawingFile = {
       id: `dwg-${Date.now()}`,
@@ -716,6 +720,8 @@ export default function App() {
       activePage: 1,
       status: 'uploaded',
       dataUrl,
+      imageWidth,
+      imageHeight,
       uploadedAt: Date.now(),
       floorId,
     };

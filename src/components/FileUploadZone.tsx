@@ -19,6 +19,17 @@ import {
 } from 'lucide-react';
 import { AnalysisPath, Project, DrawingFile, DeviceDetection, DrawingBuildingInfo } from '../types';
 import { parsePdfFile, parseDxfFile, validateDwgFile } from '../services/drawingParser';
+import { vectorSymbolsToDetections } from '../utils/vectorPdf';
+
+/** Reads the pixel size of a data URL so RF distances can be kept to scale. */
+function measureImage(dataUrl: string): Promise<{ width: number; height: number }> {
+  return new Promise(resolve => {
+    const image = new Image();
+    image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+    image.onerror = () => resolve({ width: 0, height: 0 });
+    image.src = dataUrl;
+  });
+}
 import { analyzeDrawing, AnalysisOutcome } from '../utils/detectionMapper';
 import { geminiQueue, GeminiJobSnapshot, MIN_GAP_PRESETS } from '../services/geminiQueue';
 import { ConfirmModal } from './ConfirmModal';
@@ -61,6 +72,11 @@ function pathBadge(path: AnalysisPath | undefined): { label: string; className: 
       return {
         label: 'Gemini',
         className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+      };
+    case 'vector':
+      return {
+        label: 'PDF vector · offline',
+        className: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
       };
     case 'local':
       return {
@@ -148,6 +164,8 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
       try {
         if (extension === 'pdf') {
           const pdfResult = await parsePdfFile(file);
+          const firstPageSymbols = pdfResult.pages[0]?.vectorSymbols ?? [];
+          const hasVector = firstPageSymbols.length > 0;
           const newDrawing: DrawingFile = {
             id: baseDrawingId,
             name: file.name,
@@ -155,11 +173,35 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             fileSize: file.size,
             pageCount: pdfResult.pageCount,
             activePage: 1,
-            status: 'uploaded',
+            status: hasVector ? 'analyzed' : 'uploaded',
             dataUrl: pdfResult.pages[0]?.dataUrl,
+            imageWidth: pdfResult.pages[0]?.width,
+            imageHeight: pdfResult.pages[0]?.height,
             uploadedAt: Date.now(),
+            ...(hasVector
+              ? {
+                  analysisPath: 'vector' as const,
+                  analysisNote:
+                    `Read from the PDF linework: ${firstPageSymbols.length} circle-with-ticks symbol(s), ` +
+                    `no API call. ${pdfResult.notes || ''}`.trim(),
+                }
+              : {}),
           };
           onAddDrawing(newDrawing);
+          if (hasVector) {
+            const vectorDetections = vectorSymbolsToDetections(firstPageSymbols, {
+              projectId: project.id,
+              drawingId: baseDrawingId,
+              pageNumber: 1,
+            }) as DeviceDetection[];
+            if (vectorDetections.length > 0) {
+              onAddDetections(vectorDetections);
+              onShowToast?.(
+                `Read ${vectorDetections.length} switch symbol(s) from the PDF linework, no API used.`,
+                'success'
+              );
+            }
+          }
         } else if (extension === 'dxf') {
           const dxfResult = await parseDxfFile(file);
           const newDrawing: DrawingFile = {
@@ -171,6 +213,9 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             activePage: 1,
             status: 'analyzed',
             dataUrl: dxfResult.pages[0]?.dataUrl,
+            imageWidth: dxfResult.pages[0]?.width,
+            imageHeight: dxfResult.pages[0]?.height,
+            coordinateAspect: dxfResult.coordinateAspect,
             layers: dxfResult.layers,
             activeLayers: dxfResult.layers,
             uploadedAt: Date.now(),
@@ -190,7 +235,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             room: d.room || 'Unknown Room',
             x: d.x ?? 500,
             y: d.y ?? 500,
-            status: 'unreviewed',
+            status: 'approved',
             source: 'cad_vector',
             approximate: false,
             isZigbeeRouter: true,
@@ -229,6 +274,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             reader.onerror = reject;
             reader.readAsDataURL(file);
           });
+          const size = await measureImage(dataUrl);
           const newDrawing: DrawingFile = {
             id: baseDrawingId,
             name: file.name,
@@ -238,6 +284,8 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             activePage: 1,
             status: 'uploaded',
             dataUrl,
+            imageWidth: size.width || undefined,
+            imageHeight: size.height || undefined,
             uploadedAt: Date.now(),
           };
           onAddDrawing(newDrawing);
@@ -273,7 +321,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
    * 'gemini' goes through the queue (one request at a time, retried on a quota error, then
    * the local counter). 'local' never touches the network and is always labelled approximate.
    */
-  const runAnalysis = async (drawing: DrawingFile, mode: 'gemini' | 'local') => {
+  const runAnalysis = async (drawing: DrawingFile) => {
     if (!drawing.dataUrl) {
       onShowToast?.('Drawing image data is missing. Please re-upload the drawing.', 'error');
       return;
@@ -287,12 +335,10 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
     onUpdateDrawingStatus(drawing.id, 'analyzing', undefined);
     setAnalyzingDrawingId(drawing.id);
     setIsProcessing(true);
-    setProcessingStatus(
-      mode === 'gemini' ? `Analyzing ${drawing.name} with Gemini...` : `Counting ${drawing.name} locally...`
-    );
+    setProcessingStatus(`Reading ${drawing.name} with Gemini...`);
 
     try {
-      const result = await analyzeDrawing(project, drawing, activePage, { force: mode });
+      const result = await analyzeDrawing(project, drawing, activePage, { force: 'gemini' });
 
       if (onReplaceDrawingDetections) {
         onReplaceDrawingDetections(drawing.id, activePage, result.detections);
@@ -344,7 +390,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
     }
     // The queue holds them: one request at a time with a gap, so nothing fires together.
     pendingForGemini.forEach(drawing => {
-      void runAnalysis(drawing, 'gemini');
+      void runAnalysis(drawing);
     });
     onShowToast?.(
       `${pendingForGemini.length} drawing(s) queued. They run one at a time so Gemini is not hammered.`,
@@ -361,8 +407,9 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
         </h1>
         <p className="text-xs text-slate-400 mt-0.5">
           Upload multi-page architectural PDFs, AutoCAD DXF files, or DWG drawings for smart-home symbol recognition.
-          DXF is read offline from its own geometry. Images and PDFs go to Gemini first, with an offline counter as the fallback.
-          Gemini requests are paced to stay inside the free tier (5 per minute).
+          A PDF exported from CAD is read offline from its own linework, and a DXF from its geometry. A photo or a scan has no
+          linework, so it goes to Gemini, which finds the symbols and returns where they are; the app draws them on the drawing
+          and counts the marks. Nothing is counted in the browser. Gemini requests are paced to stay inside the free tier.
         </p>
       </div>
 
@@ -629,9 +676,9 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
 
                   <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
                     {/* Gemini analysis: queued, throttled, and retried on a quota error */}
-                    {drawing.dataUrl && drawing.fileType !== 'dxf' && (
+                    {drawing.dataUrl && drawing.fileType !== 'dxf' && drawing.analysisPath !== 'vector' && (
                       <button
-                        onClick={() => runAnalysis(drawing, 'gemini')}
+                        onClick={() => runAnalysis(drawing)}
                         disabled={isBusy}
                         className={`flex items-center gap-1.5 px-3 py-1.5 text-white text-xs font-semibold rounded-lg shadow-sm transition-all disabled:opacity-50 ${
                           drawing.status === 'analyzed'
@@ -664,19 +711,6 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                               : 'Gemini analysis'}
                           </>
                         )}
-                      </button>
-                    )}
-
-                    {/* Offline counter: never spends quota */}
-                    {drawing.dataUrl && drawing.fileType !== 'dxf' && (
-                      <button
-                        onClick={() => runAnalysis(drawing, 'local')}
-                        disabled={isBusy}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 disabled:opacity-50"
-                        title="Count the switch symbols in the browser. No API, no quota, approximate."
-                      >
-                        <ScanLine className="w-3.5 h-3.5" />
-                        Local only
                       </button>
                     )}
 

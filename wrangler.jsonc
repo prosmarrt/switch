@@ -1,7 +1,7 @@
 {
   // The Worker name must match the deployed Worker exactly, or wrangler will
   // create a second Worker instead of updating the live one.
-  "name": "prosmart-switches-analyzer",
+  "name": "switch",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
   "assets": {

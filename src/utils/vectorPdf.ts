@@ -1,0 +1,179 @@
+/**
+ * Reads a vector PDF exported from CAD as geometry, not as a picture.
+ *
+ * pdf.js hands back the page's operator list, so a CAD-exported PDF gives exact circles and exact
+ * tick segments. The switch glyph in this office's legend is a closed circle with a comb of short
+ * parallel ticks on one side, and the gang count is the number of ticks, so the whole count can be
+ * read from the geometry with no model call, no guessing and no quota.
+ *
+ * What this cannot do: tell a switch from any other circle-plus-comb on the sheet (a kitchen hob
+ * is drawn with the same motif). It reports what the geometry says; the user still sees the marks.
+ */
+
+import { DeviceDetection } from '../types';
+
+export interface VectorSymbol {
+  /** 0..1000 normalised position, same space the rest of the app uses. */
+  x: number;
+  y: number;
+  radius: number;
+  ticks: number;
+  filled: boolean;
+}
+
+type SubPath = { pts: [number, number][]; closed: boolean };
+
+function parseSubPath(coords: number[]): SubPath {
+  const pts: [number, number][] = [];
+  let closed = false;
+  let i = 0;
+  while (i < coords.length) {
+    const op = coords[i++];
+    if (op === 0 || op === 1) {
+      pts.push([coords[i], coords[i + 1]]);
+      i += 2;
+    } else if (op === 2) {
+      const [x1, y1, x2, y2, x3, y3] = [
+        coords[i], coords[i + 1], coords[i + 2], coords[i + 3], coords[i + 4], coords[i + 5],
+      ];
+      const p0 = pts[pts.length - 1] || [x1, y1];
+      // Midpoint of the cubic, enough to measure roundness without flattening the whole curve.
+      pts.push([
+        0.125 * p0[0] + 0.375 * x1 + 0.375 * x2 + 0.125 * x3,
+        0.125 * p0[1] + 0.375 * y1 + 0.375 * y2 + 0.125 * y3,
+      ]);
+      pts.push([x3, y3]);
+      i += 6;
+    } else if (op === 3 || op === 4) {
+      pts.push([coords[i + 2], coords[i + 3]]);
+      i += 4;
+    } else if (op === 5) {
+      closed = true;
+    } else {
+      i += 1;
+    }
+  }
+  if (!closed && pts.length > 2) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (Math.hypot(first[0] - last[0], first[1] - last[1]) < 1.5) closed = true;
+  }
+  return { pts, closed };
+}
+
+function asCircle(sub: SubPath): { cx: number; cy: number; r: number } | null {
+  if (!sub.closed || sub.pts.length < 6) return null;
+  const n = sub.pts.length;
+  const cx = sub.pts.reduce((sum, p) => sum + p[0], 0) / n;
+  const cy = sub.pts.reduce((sum, p) => sum + p[1], 0) / n;
+  const radii = sub.pts.map(p => Math.hypot(p[0] - cx, p[1] - cy));
+  const r = radii.reduce((a, b) => a + b, 0) / n;
+  if (r < 2) return null;
+  const deviation = radii.reduce((a, b) => a + Math.abs(b - r), 0) / n / r;
+  if (deviation > 0.18) return null;
+  return { cx, cy, r };
+}
+
+/**
+ * @param operatorList page.getOperatorList() result
+ * @param viewport page.getViewport({ scale: 1 }) — only width/height are used
+ */
+export function extractVectorSymbols(
+  operatorList: { fnArray: number[]; argsArray: any[] },
+  viewport: { width: number; height: number },
+  ops: { constructPath: number; fill: number; eoFill: number; fillStroke: number; eoFillStroke: number }
+): VectorSymbol[] {
+  const circles: { cx: number; cy: number; r: number; filled: boolean }[] = [];
+  const segments: { a: [number, number]; b: [number, number]; len: number; ang: number }[] = [];
+
+  for (let i = 0; i < operatorList.fnArray.length; i++) {
+    if (operatorList.fnArray[i] !== ops.constructPath) continue;
+    const args = operatorList.argsArray[i];
+    if (!args) continue;
+    const paintOp = args[0];
+    const filled =
+      paintOp === ops.fill || paintOp === ops.eoFill || paintOp === ops.fillStroke || paintOp === ops.eoFillStroke;
+    const subPaths: number[][] = Array.isArray(args[1]) ? args[1] : [];
+    for (const raw of subPaths) {
+      const sub = parseSubPath(Array.from(raw as number[]));
+      const circle = asCircle(sub);
+      if (circle) {
+        circles.push({ ...circle, filled });
+        continue;
+      }
+      for (let k = 1; k < sub.pts.length; k++) {
+        const a = sub.pts[k - 1];
+        const b = sub.pts[k];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len > 0.5) {
+          segments.push({ a, b, len, ang: Math.atan2(b[1] - a[1], b[0] - a[0]) });
+        }
+      }
+    }
+  }
+
+  const symbols: VectorSymbol[] = [];
+  for (const circle of circles) {
+    const near = segments.filter(segment => {
+      const mx = (segment.a[0] + segment.b[0]) / 2;
+      const my = (segment.a[1] + segment.b[1]) / 2;
+      const distance = Math.hypot(mx - circle.cx, my - circle.cy);
+      return (
+        distance > circle.r * 0.9 &&
+        distance < circle.r * 3.6 &&
+        segment.len > circle.r * 0.5 &&
+        segment.len < circle.r * 3
+      );
+    });
+
+    // Ticks of one symbol are parallel to each other and sit together on one side of the circle.
+    const groups: { ang: number; mx: number; my: number; count: number }[] = [];
+    for (const segment of near) {
+      const mx = (segment.a[0] + segment.b[0]) / 2;
+      const my = (segment.a[1] + segment.b[1]) / 2;
+      const group = groups.find(
+        g => Math.abs(Math.sin(segment.ang - g.ang)) < 0.25 && Math.hypot(mx - g.mx, my - g.my) < circle.r * 4
+      );
+      if (group) group.count += 1;
+      else groups.push({ ang: segment.ang, mx, my, count: 1 });
+    }
+    const ticks = groups.reduce((best, g) => Math.max(best, g.count), 0);
+
+    symbols.push({
+      x: (circle.cx / Math.max(1, viewport.width)) * 1000,
+      y: (circle.cy / Math.max(1, viewport.height)) * 1000,
+      radius: circle.r,
+      ticks,
+      filled: circle.filled,
+    });
+  }
+  return symbols;
+}
+
+/** Turns the geometry into detections: a circle with at least one tick is a switch. */
+export function vectorSymbolsToDetections(
+  symbols: VectorSymbol[],
+  base: { projectId: string; drawingId: string; pageNumber: number; idPrefix?: string }
+): Partial<DeviceDetection>[] {
+  return symbols
+    .filter(symbol => symbol.ticks >= 1 && symbol.ticks <= 4)
+    .map((symbol, index) => ({
+      id: `${base.idPrefix || 'det-vector'}-${Date.now()}-${index}`,
+      projectId: base.projectId,
+      drawingId: base.drawingId,
+      pageNumber: base.pageNumber,
+      category: 'light_switch',
+      gangCount: symbol.ticks,
+      strokeCount: symbol.ticks,
+      way: symbol.filled ? 'twoWay' : 'oneWay',
+      subType: `${symbol.ticks}-Gang ${symbol.filled ? 'Two Way ' : ''}Switch`,
+      room: 'Unknown Room',
+      x: symbol.x,
+      y: symbol.y,
+      needsReview: false,
+      status: 'approved',
+      source: 'cad_vector',
+      notes: `Read from the PDF linework: a closed circle with ${symbol.ticks} parallel tick(s), ${symbol.filled ? 'filled' : 'hollow'}.`,
+      isZigbeeRouter: false,
+    }));
+}

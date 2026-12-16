@@ -1,0 +1,361 @@
+/**
+ * Turns the counted devices into what he must install: per room, per protocol, with the
+ * arithmetic of every number shown next to it.
+ *
+ * Three architectures, three different sums:
+ *  - Zigbee / Matter / Thread: one module behind each physical switch, sized by its gang count.
+ *  - Wi-Fi: one module per switch, plus access points placed where the coverage maths puts them.
+ *  - KNX-style panel: nothing behind the switches. Keys on the bus, actuators and relays in a
+ *    panel, a bus power supply, and bus cable. Its BOQ counts channels and metres, not modules.
+ *
+ * Every row carries its derivation, so a number can never appear without the geometry behind it.
+ */
+
+import { DeviceDetection, DrawingFile, SmartProtocol, SwitchHardwareType, ZigbeeProjectConfig, isLoadPoint } from '../types';
+import { buildPlacementRecommendation, PlacementRecommendation } from './placementAdvisor';
+import { getProductSkuDetails } from '../services/smartHardwareConfig';
+
+export interface PlacedDevice {
+  id: string;
+  room: string;
+  label: string;
+  category: string;
+  gangCount: number | null;
+  /** 0..1000 on the page. */
+  x: number | null;
+  y: number | null;
+  /** Position in metres from the drawing's own scale, when the drawing has one. */
+  metresFromLeft: number | null;
+  metresFromTop: number | null;
+  /** Which side of the room the nearest drawn line sits on, or Unassigned when there is none. */
+  wallSide: string;
+  floor: string;
+  mark: string;
+}
+
+export interface RoomPlan {
+  room: string;
+  floor: string;
+  devices: PlacedDevice[];
+  units: number;
+  gangs: number;
+  modules: number;
+  keypads: number;
+  actuatorChannels: number;
+}
+
+export interface BoqLine {
+  code: string;
+  description: string;
+  qty: number;
+  unit: string;
+  /** How this number was reached, printed in the report. */
+  derivation: string;
+}
+
+export interface InstallationPlan {
+  protocol: SmartProtocol;
+  hardware: SwitchHardwareType;
+  architecture: 'wireless' | 'wifi' | 'knx_panel';
+  rooms: RoomPlan[];
+  totals: {
+    units: number;
+    gangs: number;
+    modules: number;
+    keypads: number;
+    actuatorChannels: number;
+    accessPoints: number;
+    gateways: number;
+    busCableMeters: number;
+    busPowerSupplies: number;
+  };
+  placements: PlacedDevice[];
+  accessPoints: { label: string; room: string; x: number; y: number; radiusMeters: number; coversDevices: number }[];
+  boq: BoqLine[];
+  notes: string[];
+  placement: PlacementRecommendation;
+}
+
+const KNX_CHANNEL_SIZES = [4, 8, 12];
+
+function actuatorsFor(channels: number): { size: number; qty: number }[] {
+  const rows: { size: number; qty: number }[] = [];
+  let remaining = channels;
+  for (const size of [...KNX_CHANNEL_SIZES].reverse()) {
+    if (remaining <= 0) break;
+    const qty = Math.floor(remaining / size);
+    if (qty > 0) {
+      rows.push({ size, qty });
+      remaining -= qty * size;
+    }
+  }
+  if (remaining > 0) {
+    const existing = rows.find(r => r.size === 4);
+    if (existing) existing.qty += 1;
+    else rows.push({ size: 4, qty: 1 });
+  }
+  return rows;
+}
+
+function markLabel(device: DeviceDetection): string {
+  const category = String(device.category);
+  if (category === 'light_switch') {
+    const gang = device.gangCount ?? 0;
+    return `${gang}G${device.way === 'twoWay' ? '-2W' : device.way === 'oneWay' ? '-1W' : ''}`;
+  }
+  return category.replace(/_/g, ' ').toUpperCase();
+}
+
+export function buildInstallationPlan(
+  detections: DeviceDetection[],
+  options: {
+    protocol: SmartProtocol;
+    hardware: SwitchHardwareType;
+    drawings?: DrawingFile[];
+    floors?: { id: string; name: string }[];
+    config: ZigbeeProjectConfig;
+  }
+): InstallationPlan {
+  const { protocol, hardware, drawings = [], config, floors = [] } = options;
+  const architecture: InstallationPlan['architecture'] =
+    hardware === 'knx_panel' ? 'knx_panel' : protocol === 'wifi' ? 'wifi' : 'wireless';
+
+  const devices = detections.filter(d => !isLoadPoint(d.category));
+  const metresPerUnit = Math.max(0.001, (config.drawingScaleWidthMeters || 25) / 1000);
+  const aspectByDrawing: Record<string, number> = {};
+  drawings.forEach(drawing => {
+    if (drawing.imageWidth && drawing.imageHeight && drawing.imageWidth > 0) {
+      aspectByDrawing[drawing.id] = drawing.imageHeight / drawing.imageWidth;
+    } else if (drawing.coordinateAspect) {
+      aspectByDrawing[drawing.id] = drawing.coordinateAspect;
+    }
+  });
+
+  const floorName = (device: DeviceDetection) => {
+    const drawing = drawings.find(d => d.id === device.drawingId);
+    const floorId = device.floorId || drawing?.floorId;
+    const floor = floors.find(f => f.id === floorId);
+    return floor?.name || 'Ground Floor';
+  };
+
+  const placements: PlacedDevice[] = devices.map(device => {
+    const aspect = aspectByDrawing[device.drawingId] ?? 1;
+    const x = typeof device.x === 'number' ? device.x : null;
+    const y = typeof device.y === 'number' ? device.y : null;
+    return {
+      id: device.id,
+      room: !device.room || device.room === 'Unknown Room' ? 'Unassigned' : device.room,
+      label: markLabel(device),
+      category: String(device.category),
+      gangCount: device.gangCount ?? null,
+      x,
+      y,
+      metresFromLeft: x === null ? null : Number(((x / 1000) * (config.drawingScaleWidthMeters || 25)).toFixed(2)),
+      metresFromTop:
+        y === null
+          ? null
+          : Number(((y / 1000) * (config.drawingScaleWidthMeters || 25) * aspect).toFixed(2)),
+      wallSide: (device as any).wallSide || 'Unassigned',
+      floor: floorName(device),
+      mark: markLabel(device),
+    };
+  });
+
+  // ---- per room
+  const roomMap = new Map<string, RoomPlan>();
+  for (const placement of placements) {
+    const key = `${placement.floor}||${placement.room}`;
+    if (!roomMap.has(key)) {
+      roomMap.set(key, {
+        room: placement.room,
+        floor: placement.floor,
+        devices: [],
+        units: 0,
+        gangs: 0,
+        modules: 0,
+        keypads: 0,
+        actuatorChannels: 0,
+      });
+    }
+    const row = roomMap.get(key)!;
+    row.devices.push(placement);
+    row.units += 1;
+    row.gangs += placement.gangCount ?? 0;
+  }
+
+  const rooms = [...roomMap.values()].sort((a, b) =>
+    a.floor === b.floor ? a.room.localeCompare(b.room) : a.floor.localeCompare(b.floor)
+  );
+
+  const totalUnits = rooms.reduce((sum, room) => sum + room.units, 0);
+  const totalGangs = rooms.reduce((sum, room) => sum + room.gangs, 0);
+
+  for (const room of rooms) {
+    if (architecture === 'knx_panel') {
+      // Keys, not modules: one keypad covers up to four gangs in that room.
+      room.keypads = Math.ceil(room.gangs / 4);
+      room.actuatorChannels = room.gangs;
+      room.modules = 0;
+    } else {
+      // One module behind each physical switch, whatever its gang count.
+      room.modules = room.units;
+      room.keypads = 0;
+      room.actuatorChannels = 0;
+    }
+  }
+
+  const placement = buildPlacementRecommendation(detections, config, config.hubs || [], protocol, drawings);
+
+  const accessPoints =
+    architecture === 'wifi' || protocol === 'wifi'
+      ? [
+          ...(placement.bestPosition
+            ? [
+                {
+                  label: 'AP 1',
+                  room: 'Best coverage point',
+                  x: placement.bestPosition.x,
+                  y: placement.bestPosition.y,
+                  radiusMeters: placement.effectiveRadiusMeters,
+                  coversDevices: Math.round((placement.recommendedCoveragePercent / 100) * totalUnits),
+                },
+              ]
+            : []),
+          ...placement.extraPositions.map((position, index) => ({
+            label: `AP ${index + 2}`,
+            room: 'Extra coverage point',
+            x: position.x,
+            y: position.y,
+            radiusMeters: placement.effectiveRadiusMeters,
+            coversDevices: 0,
+          })),
+        ]
+      : [];
+
+  const accessPointCount = architecture === 'wifi' ? Math.max(1, placement.hubsNeeded || accessPoints.length) : 0;
+  const gatewayCount =
+    architecture === 'knx_panel'
+      ? Math.max(1, new Set(rooms.map(r => r.floor)).size) // one bus line/IP interface per floor
+      : Math.max(1, placement.hubsNeeded);
+
+  const knxChannels = rooms.reduce((sum, room) => sum + room.actuatorChannels, 0);
+  const keypads = rooms.reduce((sum, room) => sum + room.keypads, 0);
+  // Bus power: a KNX line supplies about 64 bus devices; keys and actuators both draw on it.
+  const busDevices = keypads + Math.ceil(knxChannels / 8) + 1;
+  const busPowerSupplies = Math.max(1, Math.ceil(busDevices / 64));
+  // Cable: panel to each room, counted twice for the run there and back, plus 25% for routing.
+  const roomsPerFloor = rooms.length;
+  const averageRun = (config.drawingScaleWidthMeters || 25) * 0.6;
+  const busCableMeters = Math.round(roomsPerFloor * averageRun * 2 * 1.25);
+
+  const boq: BoqLine[] = [];
+  if (architecture === 'knx_panel') {
+    const panels = Math.max(1, new Set(rooms.map(r => r.floor)).size);
+    boq.push({
+      code: 'PS-KNX-PANEL',
+      description: 'KNX-style panel enclosure with bus power supply and IP interface',
+      qty: panels,
+      unit: 'PCS',
+      derivation: `${panels} panel(s): one per floor (${[...new Set(rooms.map(r => r.floor))].join(', ')})`,
+    });
+    boq.push({
+      code: 'PS-KNX-KEY4',
+      description: 'Bus keypad, 4 keys (one key per gang)',
+      qty: keypads,
+      unit: 'PCS',
+      derivation: `${totalGangs} gang(s) ÷ 4 keys per keypad, rounded up per room: ${rooms
+        .map(r => `${r.room} ${r.gangs}G→${r.keypads}`)
+        .join(', ')}`,
+    });
+    for (const actuator of actuatorsFor(knxChannels)) {
+      boq.push({
+        code: `PS-KNX-ACT${actuator.size}`,
+        description: `KNX switching actuator, ${actuator.size} channels`,
+        qty: actuator.qty,
+        unit: 'PCS',
+        derivation: `${knxChannels} actuator channel(s) packed into ${actuator.size}-channel units`,
+      });
+    }
+    boq.push({
+      code: 'PS-KNX-PSU',
+      description: 'Bus power supply, 640 mA',
+      qty: busPowerSupplies,
+      unit: 'PCS',
+      derivation: `${busDevices} bus device(s) (${keypads} keypad + ${Math.ceil(knxChannels / 8)} actuator + 1 interface) ÷ 64 per supply`,
+    });
+    boq.push({
+      code: 'PS-KNX-CABLE',
+      description: 'KNX bus cable',
+      qty: busCableMeters,
+      unit: 'M',
+      derivation: `${roomsPerFloor} room run(s) × ${averageRun.toFixed(1)} m average × 2 (there and back) × 1.25 routing allowance`,
+    });
+  } else {
+    for (const room of rooms) {
+      const byGang = new Map<number, number>();
+      for (const device of room.devices) {
+        if (device.category !== 'light_switch') continue;
+        const gang = device.gangCount ?? 0;
+        if (gang < 1 || gang > 4) continue;
+        byGang.set(gang, (byGang.get(gang) ?? 0) + 1);
+      }
+      for (const [gang, qty] of [...byGang.entries()].sort((a, b) => a[0] - b[0])) {
+        const sku = getProductSkuDetails(protocol, hardware, 'light_switch', gang);
+        boq.push({
+          code: sku.sku,
+          description: sku.title,
+          qty,
+          unit: 'PCS',
+          derivation: `${room.room}: ${qty} × ${gang}-gang switch(es) read from the drawing`,
+        });
+      }
+    }
+    const hubSku = getProductSkuDetails(protocol, hardware, 'gateway', 0);
+    boq.push({
+      code: hubSku.sku,
+      description: hubSku.title,
+      qty: gatewayCount,
+      unit: 'PCS',
+      derivation:
+        `${totalUnits} device(s); ${gatewayCount} needed by ` +
+        `${architecture === 'wifi' ? 'access-point coverage of the placed devices' : 'mesh capacity and coverage'} ` +
+        `(capacity rule ${placement.devicesPerHub}/unit, coverage ${placement.recommendedCoveragePercent}%)`,
+    });
+  }
+
+  const notes: string[] = [
+    `Architecture: ${
+      architecture === 'knx_panel'
+        ? 'KNX-style wired panel: keys on the bus, actuators and relays in a panel, no module behind each switch'
+        : architecture === 'wifi'
+        ? 'Wi-Fi: one module per switch plus access points placed by coverage'
+        : 'Wireless mesh: one module behind each switch'
+    }.`,
+    `Positions are read from the drawing's own scale (drawing width ${(config.drawingScaleWidthMeters || 25).toFixed(1)} m).`,
+    'Wall side is the nearest drawn line to each device, read from the sheet; it is approximate where the sheet does not draw walls clearly.',
+    ...placement.assumptions,
+  ];
+
+  return {
+    protocol,
+    hardware,
+    architecture,
+    rooms,
+    totals: {
+      units: totalUnits,
+      gangs: totalGangs,
+      modules: rooms.reduce((sum, room) => sum + room.modules, 0),
+      keypads,
+      actuatorChannels: knxChannels,
+      accessPoints: accessPointCount,
+      gateways: gatewayCount,
+      busCableMeters,
+      busPowerSupplies,
+    },
+    placements,
+    accessPoints,
+    boq,
+    notes,
+    placement,
+  };
+}

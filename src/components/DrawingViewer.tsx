@@ -117,7 +117,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     h => (!h.drawingId || h.drawingId === activeDrawing?.id) && (h.pageNumber === activePage || !h.pageNumber)
   );
 
-  const zigbeeStatus = calculateZigbeeMeshStatus(placedDetections, project.zigbeeConfig);
+  const zigbeeStatus = calculateZigbeeMeshStatus(placedDetections, project.zigbeeConfig, project.drawings);
   const selectedDevice = project.detections.find(d => d.id === selectedDeviceId);
 
   // Live switch counts for HUD ribbon
@@ -322,6 +322,10 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         shutter_switch: 'Motorized Roller Shutter Switch',
         ac_control: 'Smart AC Thermostat',
         gateway: 'Smart Gateway / Hub',
+        dimmer: 'Dimmer Switch',
+        double_dimmer: 'Double Dimmer Switch',
+        light_socket: 'Light Socket (load point)',
+        floor_light_socket: 'Floor Light Socket (load point)',
         unclassified: 'Unclassified Control Point',
       };
 

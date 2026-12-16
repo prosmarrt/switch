@@ -14,7 +14,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
 
   const summary = calculateDeviceSummaries(project.detections);
   const roomRows = calculateRoomBreakdown(project.detections);
-  const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig);
+  const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig, project.drawings);
   const floorRows = calculateFloorBreakdown(
     project.floors,
     project.detections,

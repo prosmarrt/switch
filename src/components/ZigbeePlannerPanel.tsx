@@ -43,7 +43,7 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
   const [activeProtoTab, setActiveProtoTab] = useState<SmartProtocol>(project.defaultProtocol || 'zigbee');
   const activeHardware = project.defaultSwitchHardwareType || 'touch_push';
 
-  const status = calculateZigbeeMeshStatus(detections, zigbeeConfig);
+  const status = calculateZigbeeMeshStatus(detections, zigbeeConfig, project.drawings);
   // Fully local advice for the protocol on screen: best hub/AP position, what is out of
   // reach, and what to move. No API call is involved.
   const advice = buildPlacementRecommendation(
@@ -232,7 +232,15 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono text-white tabular-nums">
-              {detections.filter(d => d.isZigbeeRouter).length}
+              {
+                detections.filter(
+                  d =>
+                    d.isZigbeeRouter &&
+                    (d.category === 'light_switch' ||
+                      d.category === 'shutter_switch' ||
+                      d.category === 'ac_control')
+                ).length
+              }
             </span>
             <span className="text-xs text-slate-400">mains-powered switches</span>
           </div>

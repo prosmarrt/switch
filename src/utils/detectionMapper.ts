@@ -8,11 +8,22 @@ import {
   SwitchWay,
 } from '../types';
 import { CodeCounterSettings, SwitchCounterCrop } from './switchCounterEngine';
+import { buildGriddedImage } from './gridOverlay';
+import { buildInkImage, nearestWallSide, verifyCandidate } from './markVerifier';
 import { loadImageElement, LocalScanSummary, runLocalDrawingAnalysis } from '../services/localAnalysis';
 import { geminiQueue } from '../services/geminiQueue';
 
 export interface ServerAnalysisDetection {
-  category: 'light_switch' | 'shutter' | 'ac' | 'gateway' | 'unknown';
+  category:
+    | 'light_switch'
+    | 'dimmer'
+    | 'double_dimmer'
+    | 'shutter'
+    | 'ac'
+    | 'gateway'
+    | 'light_socket'
+    | 'floor_light_socket'
+    | 'unknown';
   gangCount: number | null;
   strokeCount: number | null;
   way: SwitchWay | null;
@@ -70,6 +81,9 @@ export interface AnalysisOutcome {
   geminiError?: string;
   /** Local counter count, kept as a cross-check when Gemini did the counting. */
   localCheckCount?: number;
+  /** True when the local counter refused the page; no counts were produced. */
+  blocked?: boolean;
+  blockMessage?: string;
   localSummary?: LocalScanSummary;
   crops?: SwitchCounterCrop[];
 }
@@ -171,6 +185,17 @@ function mapCategory(rawCategory: string | undefined): DeviceCategory {
   switch (String(rawCategory || '').toLowerCase()) {
     case 'light_switch':
       return 'light_switch';
+    case 'dimmer':
+      return 'dimmer';
+    case 'double_dimmer':
+    case 'double-dimmer':
+      return 'double_dimmer';
+    case 'light_socket':
+    case 'socket':
+      return 'light_socket';
+    case 'floor_light_socket':
+    case 'floor_socket':
+      return 'floor_light_socket';
     case 'shutter':
     case 'shutter_switch':
       return 'shutter_switch';
@@ -273,7 +298,8 @@ async function postAnalyzeDrawingRequest(payload: {
   imageBase64: string;
   fileName: string;
   pageNumber: number;
-  mode: 'legend' | 'quadrant' | 'full';
+  mode: 'legend' | 'quadrant' | 'full' | 'marks';
+  grid?: { cols: number; rows: number };
   quadrantHint?: string;
   legendContext?: string;
   originX?: number;
@@ -514,12 +540,14 @@ function runLocal(
 /**
  * Analyzes one drawing page.
  *
- * Images and PDF pages: Gemini reads the whole sheet first (that is the primary path). The
- * request goes through the client queue, so several drawings dropped together are analyzed
- * one at a time with a gap and retried on a quota error. If Gemini is unavailable for any
- * reason — no key on the Worker, quota exhausted, network, timeout, invalid answer, or no
- * symbols found — the deterministic offline counter takes over and the result is marked
- * approximate.
+ * Images and PDF pages: Gemini reads the whole sheet (that is the only path that produces a
+ * result on its own). The request goes through the client queue, so several drawings dropped
+ * together are analyzed one at a time with a gap and retried on a quota error.
+ *
+ * If Gemini cannot answer, this throws with a plain explanation. It does NOT quietly run the
+ * offline counter: the counter is an approximation and only the user can decide to accept one,
+ * by pressing "Local only" on the drawing. When they do, a plausibility guard refuses pages
+ * that are not readable that way.
  *
  * DXF drawings never reach this function: they are read from their own geometry at upload.
  */
@@ -533,117 +561,140 @@ export async function analyzeDrawing(
     throw new Error('Drawing image data is missing. Please re-upload the drawing first.');
   }
 
-  const force = options.force ?? 'gemini';
   const img = await loadImageElement(drawing.dataUrl);
 
-  if (force === 'local') {
-    const local = runLocal(project, drawing, pageNumber, img, options.codeSettings);
-    return {
-      path: 'local',
-      detections: local.detections,
-      building: local.building,
-      unreadable: local.unreadable,
-      drawingNotes: local.drawingNotes,
-      detectedRooms: [],
-      complete: true,
-      unreadAreas: [],
-      approximate: true,
-      localCheckCount: local.detections.length,
-      localSummary: local.summary,
-      crops: local.crops,
-    };
-  }
-
-  // One full-sheet read: legend, sheet type and detections in a single call.
+  // One pass, positions only: the sheet goes up with a numbered grid drawn on a copy of it, the
+  // model answers with the cell each symbol sits in, and the count comes from the marks the user
+  // keeps. The model never returns a quantity, so a wrong count is a wrong mark he can delete.
   const sheetRegion = renderRegionToJpeg(img, 0, 0, 1, 1, {
     upscaleFactor: 1,
     maxLongestSide: 2200,
     jpegQuality: 0.85,
   });
+  const gridded = buildGriddedImage(img, { maxLongestSide: 2200, jpegQuality: 0.88 });
 
-  let geminiError: string | undefined;
-  let rawResult: RawServerResponse | null = null;
-
+  let rawResult: RawServerResponse;
   try {
     rawResult = await geminiQueue.enqueue({
       drawingId: drawing.id,
       label: drawing.name,
       task: () =>
         postAnalyzeDrawingRequest({
-          imageBase64: sheetRegion.dataUrl,
+          imageBase64: gridded.dataUrl,
           fileName: drawing.name,
           pageNumber,
-          mode: 'full',
+          mode: 'marks',
+          grid: { cols: gridded.cols, rows: gridded.rows },
         }),
     });
   } catch (err: any) {
-    geminiError = err?.message || 'Gemini analysis failed.';
-    console.warn('[analyze-drawing] Gemini path failed, using the local counter:', err);
-  }
-
-  if (rawResult) {
-    const mapped = mapServerDetections(project, drawing, pageNumber, rawResult.detections);
-
-    // Cross-check with the offline counter so the user can see both numbers.
-    let localCheckCount: number | undefined;
+    const message = String(err?.message || '');
+    // A Worker that has not been updated yet does not know the marks mode: fall back once to the
+    // full read so a half-deployed pair still counts something.
+    if (!/mode|marks|invalid request|400/i.test(message)) {
+      throw new Error(
+        `Gemini could not read ${drawing.name}: ${message || 'the request failed'}. Nothing was counted.`
+      );
+    }
     try {
-      localCheckCount = runLocal(project, drawing, pageNumber, img, options.codeSettings).detections.length;
-    } catch (err) {
-      console.warn('[analyze-drawing] Local cross-check failed:', err);
-    }
-
-    if (mapped.length > 0) {
-      return {
-        path: 'gemini',
-        detections: mapped,
-        building: rawResult.building,
-        unreadable: rawResult.unreadable,
-        drawingNotes: rawResult.drawingNotes,
-        detectedRooms: rawResult.detectedRooms,
-        complete: true,
-        unreadAreas: [],
-        model: rawResult.model,
-        approximate: false,
-        localCheckCount,
-      };
-    }
-
-    // Gemini answered but found nothing. If the local counter does see symbols, use them.
-    if (localCheckCount && localCheckCount > 0) {
-      geminiError = 'Gemini found no switch symbols on this page, so the local counter was used instead.';
-    } else {
-      return {
-        path: 'gemini',
-        detections: [],
-        building: rawResult.building,
-        unreadable: rawResult.unreadable,
-        drawingNotes: rawResult.drawingNotes,
-        detectedRooms: rawResult.detectedRooms,
-        complete: true,
-        unreadAreas: [],
-        model: rawResult.model,
-        approximate: false,
-        localCheckCount: 0,
-      };
+      rawResult = await geminiQueue.enqueue({
+        drawingId: drawing.id,
+        label: drawing.name,
+        task: () =>
+          postAnalyzeDrawingRequest({
+            imageBase64: sheetRegion.dataUrl,
+            fileName: drawing.name,
+            pageNumber,
+            mode: 'full',
+          }),
+      });
+    } catch (retryErr: any) {
+      throw new Error(
+        `Gemini could not read ${drawing.name}: ${retryErr?.message || 'the request failed'}. Nothing was counted.`
+      );
     }
   }
 
-  const local = runLocal(project, drawing, pageNumber, img, options.codeSettings);
+  // Page-shape gate. This is not a count: it is a yes/no on whether the page is a hatch or a
+  // texture rather than a switch plan. A pattern sheet counts nothing, whatever came back.
+  try {
+    const gate = runLocal(project, drawing, pageNumber, img, options.codeSettings);
+    if (gate.blocked) {
+      throw new Error(
+        `Nothing was counted on ${drawing.name}: the page reads as a hatch pattern, not a switch plan. ` +
+          `${gate.blockMessage || ''}`.trim()
+      );
+    }
+  } catch (err: any) {
+    if (/^Nothing was counted/.test(String(err?.message || ''))) throw err;
+    console.warn('[analyze-drawing] Page-shape gate failed:', err);
+  }
+
+  // The model proposed points; the verifier decides whether each one is a symbol at all. A point
+  // with no glyph under it is dropped silently, so a furniture circle never becomes a device.
+  let verifiedDetections = rawResult.detections;
+  let verifierNote = '';
+  try {
+    const ink = buildInkImage(img);
+    const kept: typeof rawResult.detections = [];
+    const borderline: typeof rawResult.detections = [];
+    let discarded = 0;
+    for (const candidate of rawResult.detections) {
+      const x = Number((candidate as any).xPercent);
+      const y = Number((candidate as any).yPercent);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        kept.push(candidate);
+        continue;
+      }
+      const result = verifyCandidate(ink, (x / 100) * 1000, (y / 100) * 1000);
+      if (result.verdict === 'reject') {
+        discarded += 1;
+        continue;
+      }
+      if (result.verdict === 'borderline') {
+        borderline.push({ ...candidate, needsReview: true } as any);
+        continue;
+      }
+      kept.push(candidate);
+    }
+    // Only a handful of borderline marks reach the user; the rest are simply not counted.
+    verifiedDetections = [...kept, ...borderline.slice(0, 5)];
+    if (discarded > 0 || borderline.length > 0) {
+      verifierNote =
+        `Verifier: ${kept.length} confirmed, ${discarded} discarded as not a symbol` +
+        (borderline.length > 0 ? `, ${Math.min(5, borderline.length)} kept for a quick look.` : '.');
+    }
+  } catch (err) {
+    console.warn('[analyze-drawing] Verifier unavailable, keeping the model positions:', err);
+  }
+  rawResult = { ...rawResult, detections: verifiedDetections };
+
+  const mapped = mapServerDetections(project, drawing, pageNumber, rawResult.detections);
+
+  // Which side of the room each device sits on, read from the sheet itself.
+  try {
+    const ink = buildInkImage(img);
+    for (const detection of mapped) {
+      if (typeof detection.x === 'number' && typeof detection.y === 'number') {
+        (detection as any).wallSide = nearestWallSide(ink, detection.x, detection.y);
+      }
+    }
+  } catch (err) {
+    console.warn('[analyze-drawing] Wall side could not be read:', err);
+  }
 
   return {
-    path: 'local',
-    detections: local.detections,
-    building: local.building,
-    unreadable: local.unreadable,
-    drawingNotes: local.drawingNotes,
-    detectedRooms: [],
+    path: 'gemini',
+    detections: mapped,
+    building: rawResult.building,
+    unreadable: rawResult.unreadable,
+    drawingNotes: [rawResult.drawingNotes, verifierNote].filter(Boolean).join(' | '),
+    detectedRooms: rawResult.detectedRooms,
     complete: true,
     unreadAreas: [],
-    approximate: true,
-    geminiError,
-    localCheckCount: local.detections.length,
-    localSummary: local.summary,
-    crops: local.crops,
+    model: rawResult.model,
+    approximate: false,
+    blocked: false,
   };
 }
 

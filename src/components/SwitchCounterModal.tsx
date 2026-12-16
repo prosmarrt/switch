@@ -14,11 +14,12 @@ import {
   Wifi,
   Cpu,
   Box,
-  LayoutGrid
+  LayoutGrid,
+  ScanLine
 } from 'lucide-react';
 import { Project, DeviceDetection, DrawingFile, SmartProtocol, SwitchHardwareType, DrawingBuildingInfo } from '../types';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
-import { analyzeDrawingLocally } from '../utils/detectionMapper';
+import { analyzeDrawing } from '../utils/detectionMapper';
 
 interface SwitchCounterModalProps {
   isOpen: boolean;
@@ -82,7 +83,7 @@ export const SwitchCounterModal: React.FC<SwitchCounterModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleStartCounting = async () => {
+  const handleStartCounting = async (mode: 'gemini' | 'local' = 'gemini') => {
     if (!activeDrawing || !activeDrawing.dataUrl) {
       const msg = 'Please upload or select a drawing before running the switch counter.';
       setErrorMessage(msg);
@@ -97,7 +98,23 @@ export const SwitchCounterModal: React.FC<SwitchCounterModalProps> = ({
     onUpdateDrawingStatus?.(activeDrawing.id, 'analyzing', undefined);
 
     try {
-      const analysis = await analyzeDrawingLocally(project, activeDrawing, activePage);
+      if (activeDrawing.fileType === 'dxf') {
+        const dxfMsg =
+          'This DXF was read offline from its own geometry, so there is nothing to scan.';
+        setErrorMessage(dxfMsg);
+        onShowToast?.(dxfMsg, 'info');
+        return;
+      }
+
+      const analysis = await analyzeDrawing(project, activeDrawing, activePage, { force: mode });
+
+      if (analysis.blocked) {
+        setErrorMessage(analysis.blockMessage || 'This drawing cannot be read locally.');
+        onShowToast?.(analysis.blockMessage || 'This drawing cannot be read locally.', 'error');
+        onUpdateDrawingStatus?.(activeDrawing.id, 'error', analysis.blockMessage);
+        return;
+      }
+
       const newDetections = analysis.detections;
 
       onUpdateDrawingStatus?.(activeDrawing.id, 'analyzed', undefined, {
@@ -169,7 +186,11 @@ export const SwitchCounterModal: React.FC<SwitchCounterModalProps> = ({
 
       setTemporaryDetections(newDetections);
       onShowToast?.(
-        newDetections.length > 0
+        analysis.path === 'gemini'
+          ? newDetections.length > 0
+            ? `Gemini read ${newDetections.length} device(s) from ${activeDrawing.name}.`
+            : `Gemini found no control symbols on ${activeDrawing.name}.`
+          : newDetections.length > 0
           ? `Local counter (offline, approximate): ${newDetections.length} symbol(s) on ${activeDrawing.name}. Review them before quoting.`
           : `Local counter found no circle-and-stem switch symbols on ${activeDrawing.name}.`,
         newDetections.length > 0 ? 'success' : 'info'
@@ -298,7 +319,7 @@ export const SwitchCounterModal: React.FC<SwitchCounterModalProps> = ({
           </div>
 
           <button
-            onClick={handleStartCounting}
+            onClick={() => handleStartCounting('gemini')}
             disabled={isScanning || !activeDrawing?.dataUrl}
             className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 text-white font-bold rounded-lg shadow-lg shadow-sky-950 transition-all text-xs"
           >
@@ -313,6 +334,16 @@ export const SwitchCounterModal: React.FC<SwitchCounterModalProps> = ({
                 Start Counting Switches
               </>
             )}
+          </button>
+
+          <button
+            onClick={() => handleStartCounting('local')}
+            disabled={isScanning || !activeDrawing?.dataUrl}
+            className="flex items-center gap-1.5 px-3 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-amber-300 font-semibold rounded-lg border border-amber-500/40 text-xs"
+            title="Offline estimate with the in-browser counter. Approximate, and it refuses pages it cannot read."
+          >
+            <ScanLine className="w-4 h-4" />
+            Local estimate
           </button>
         </div>
 

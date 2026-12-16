@@ -16,16 +16,19 @@ import {
   Check,
   ShieldCheck,
   Building2,
-  Maximize2
+  Maximize2,
+  ScanLine,
+  Download
 } from 'lucide-react';
 import { Project, DeviceDetection, DrawingFile, SmartProtocol, SwitchHardwareType, DrawingBuildingInfo, SwitchWay } from '../types';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SmartArchitectureBar } from './SmartArchitectureBar';
 import { ProtocolSelectorModal } from './ProtocolSelectorModal';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
-import { analyzeDrawingLocally } from '../utils/detectionMapper';
+import { analyzeDrawing } from '../utils/detectionMapper';
 import { ConfirmModal } from './ConfirmModal';
 import { CodeCounterSettings } from '../utils/switchCounterEngine';
+import { buildMarksDxf, marksDxfFileName } from '../utils/marksDxf';
 
 interface SwitchCounterViewProps {
   project: Project;
@@ -42,6 +45,10 @@ interface SwitchCounterViewProps {
       drawingNotes?: string;
       complete?: boolean;
       unreadAreas?: string[];
+      analysisPath?: 'dxf' | 'gemini' | 'local' | 'vector';
+      analysisNote?: string;
+      localCheckCount?: number;
+      analysisWarnings?: string[];
     }
   ) => void;
   onShowToast?: (message: string, type: 'error' | 'success' | 'info') => void;
@@ -72,6 +79,8 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   onOpenProtocolModal,
 }) => {
   const [isScanning, setIsScanning] = useState(false);
+  // A wrong mark is deleted on the drawing itself: the count is simply what is left.
+  const [lastDeletedMark, setLastDeletedMark] = useState<DeviceDetection | null>(null);
   const [selectedRoom, setSelectedRoom] = useState<string>('all');
   const [selectedGangFilter, setSelectedGangFilter] = useState<number | 'all'>('all');
   const [isLocalProtocolModalOpen, setIsLocalProtocolModalOpen] = useState(false);
@@ -140,9 +149,55 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   const gatewayDetections = currentDetections.filter(d => d.category === 'gateway');
 
   // Run switch auto-detection strictly via server API with deterministic client-side counter
+  /**
+   * "Scan & Count Switches" is the primary action and it goes through Gemini, exactly like the
+   * Drawings tab. The offline counter is a separate, clearly labelled button below it.
+   */
+  const exportMarksDxf = () => {
+    if (currentDetections.length === 0) {
+      onShowToast?.('There are no marks to export yet.', 'info');
+      return;
+    }
+    const dxf = buildMarksDxf(currentDetections, { drawingName: activeDrawing?.name });
+    const blob = new Blob([dxf], { type: 'application/dxf' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = marksDxfFileName(activeDrawing?.name);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    onShowToast?.(`Exported ${currentDetections.length} mark(s) as DXF, one layer per category.`, 'success');
+  };
+
+  const removeMark = (det: DeviceDetection) => {
+    setLastDeletedMark(det);
+    onDeleteDetection(det.id);
+    onShowToast?.(
+      `Mark removed. ${Math.max(0, currentDetections.length - 1)} mark(s) left, and the count follows the marks.`,
+      'info'
+    );
+  };
+
+  const undoDeleteMark = () => {
+    if (!lastDeletedMark) return;
+    const { id: _removedId, ...rest } = lastDeletedMark;
+    onAddDetection(rest as Omit<DeviceDetection, 'id'>);
+    setLastDeletedMark(null);
+    onShowToast?.('Mark restored.', 'info');
+  };
+
   const handleRunAutoScan = async () => {
     if (!activeDrawing || !activeDrawing.dataUrl) {
       onShowToast?.('Please select or upload a drawing before analyzing.', 'error');
+      return;
+    }
+    if (activeDrawing.fileType === 'dxf') {
+      onShowToast?.(
+        'This DXF was read offline from its own geometry, so there is nothing to scan. Use the DXF result already on the drawing.',
+        'info'
+      );
       return;
     }
 
@@ -150,8 +205,10 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
     onUpdateDrawingStatus?.(activeDrawing.id, 'analyzing', undefined);
 
     try {
-      // The counter tab is the offline tool: no Gemini call, no quota spent.
-      const analysis = await analyzeDrawingLocally(project, activeDrawing, activePage, codeSettings);
+      const analysis = await analyzeDrawing(project, activeDrawing, activePage, {
+        force: 'gemini',
+      });
+
       if (analysis.crops) {
         setCodeCrops(analysis.crops);
       }
@@ -166,11 +223,24 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
         drawingNotes: analysis.drawingNotes,
         complete: analysis.complete,
         unreadAreas: analysis.unreadAreas,
+        analysisPath: analysis.path,
+        analysisNote:
+          analysis.path === 'gemini'
+            ? `Gemini read ${analysis.detections.length} device(s) from ${activeDrawing.name}.`
+            : `Local counter found ${analysis.detections.length} symbol(s) on ${activeDrawing.name}. Approximate, nothing sent to Gemini.`,
+        localCheckCount: analysis.localCheckCount,
+        analysisWarnings: analysis.localSummary?.warnings,
       });
 
       const checkCount = analysis.detections.filter(d => d.needsReview).length;
       const msg =
-        analysis.detections.length === 0
+        analysis.path === 'gemini'
+          ? analysis.detections.length === 0
+            ? `Gemini found no control symbols on ${activeDrawing.name}.`
+            : `Gemini read ${analysis.detections.length} device(s) from ${activeDrawing.name}${
+                checkCount > 0 ? ` (${checkCount} marked "Check this one")` : ''
+              }.`
+          : analysis.detections.length === 0
           ? `Local counter finished for ${activeDrawing.name}: no circle-and-stem switch symbols found on this page. Nothing was sent to Gemini.`
           : `Local counter (offline, approximate): found ${analysis.detections.length} switch item(s)${
               checkCount > 0 ? ` (${checkCount} marked "Check this one")` : ''
@@ -278,7 +348,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
 
             {/* Primary Scan Button */}
             <button
-              onClick={handleRunAutoScan}
+              onClick={() => handleRunAutoScan()}
               disabled={isScanning || !activeDrawing?.dataUrl}
               className="flex items-center gap-2 px-4 py-2 bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 hover:from-sky-400 hover:to-blue-500 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-lg shadow-sky-950 transition-all border border-sky-300/40"
             >
@@ -294,6 +364,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                 </>
               )}
             </button>
+
           </div>
         </div>
 
@@ -419,6 +490,20 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
             <span>Analyzing... Reading floor plan symbols on server ({activeDrawing?.name})</span>
           </div>
           <span className="font-mono text-sky-400">Page {activePage}</span>
+        </div>
+      )}
+
+      {/* Approximate local estimate: never a verified figure, on screen or in the report */}
+      {!isScanning && currentDetections.some(d => d.source === 'local') && (
+        <div className="px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/40 text-xs text-amber-200 flex flex-wrap items-center gap-2">
+          <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 font-bold text-amber-300 uppercase tracking-wide">
+            Approximate (local counter)
+          </span>
+          <span>
+            These {currentDetections.length} item(s) were counted in the browser with no AI reading of the
+            drawing. They are an estimate, not a verified count: check them against the sheet before quoting
+            or ordering, or run Gemini analysis for a real read.
+          </span>
         </div>
       )}
 
@@ -922,7 +1007,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
           </div>
         </div>
 
-        {/* Drawing Preview with Switch Pins Overlay */}
+        {/* Drawing Preview with Switch Pins Overlay: the count is the number of pins left */}
         <div className="rounded-2xl border border-slate-800 bg-slate-900 overflow-hidden shadow-xl">
           <div className="p-3 bg-slate-850 border-b border-slate-800 flex items-center justify-between text-xs">
             <div className="flex items-center gap-2">
@@ -931,7 +1016,19 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                 Drawing Visual Verification: {activeDrawing?.name || 'No drawing loaded'}
               </span>
               <span className="text-slate-500">·</span>
-              <span className="text-slate-400">{currentDetections.length} devices marked</span>
+              <span className="text-slate-400">
+                {currentDetections.length} mark(s) = {currentDetections.length} device(s)
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-amber-300">click a wrong mark on the drawing to remove it</span>
+              {lastDeletedMark && (
+                <button
+                  onClick={undoDeleteMark}
+                  className="ml-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 text-[11px] font-semibold"
+                >
+                  Undo remove
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -948,6 +1045,14 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
               >
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Review Device Table</span>
+              </button>
+              <button
+                onClick={exportMarksDxf}
+                className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
+                title="Export the marks you kept as a DXF: one point, one small circle and a label per device, on a layer per category, so you can open it over your own drawing in CAD."
+              >
+                <Download className="w-3.5 h-3.5 text-sky-400" />
+                <span>Export marks DXF</span>
               </button>
             </div>
           </div>
@@ -1008,7 +1113,13 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                         : null;
 
                     return (
-                      <g key={det.id} transform={`translate(${det.x}, ${det.y})`}>
+                      <g
+                        key={det.id}
+                        transform={`translate(${det.x}, ${det.y})`}
+                        style={{ pointerEvents: 'auto', cursor: 'pointer' }}
+                        onClick={() => removeMark(det)}
+                      >
+                        <title>{`${label} — click to remove this mark if it is not a device`}</title>
                         {strokeTag ? (
                           <>
                             <rect
