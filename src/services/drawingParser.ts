@@ -1,0 +1,422 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import DxfParser from 'dxf-parser';
+import { DeviceDetection } from '../types';
+
+// Configure PDF.js worker
+if (typeof window !== 'undefined') {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.mjs`;
+}
+
+export interface ParsedDrawingResult {
+  pageCount: number;
+  pages: {
+    pageNumber: number;
+    dataUrl: string;
+    width: number;
+    height: number;
+  }[];
+  extractedDetections?: Partial<DeviceDetection>[];
+  layers?: string[];
+  notes?: string;
+}
+
+/**
+ * Renders PDF pages to high-resolution data URLs
+ */
+export async function parsePdfFile(file: File): Promise<ParsedDrawingResult> {
+  const arrayBuffer = await file.arrayBuffer();
+  const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
+  const pdfDocument = await loadingTask.promise;
+  const pageCount = pdfDocument.numPages;
+
+  const pages: ParsedDrawingResult['pages'] = [];
+
+  for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+    const page = await pdfDocument.getPage(pageNum);
+    const baseViewport = page.getViewport({ scale: 1.0 });
+    const baseLongest = Math.max(baseViewport.width, baseViewport.height);
+    const scale = Math.min(4.0, Math.max(2.0, 3000 / Math.max(1, baseLongest)));
+    const viewport = page.getViewport({ scale }); // High resolution so small switch strokes stay sharp
+
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    const ctx = canvas.getContext('2d');
+
+    if (ctx) {
+      // White background for electrical drawings
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({
+        canvasContext: ctx,
+        viewport,
+        canvas,
+      } as any).promise;
+
+      pages.push({
+        pageNumber: pageNum,
+        dataUrl: canvas.toDataURL('image/png'),
+        width: viewport.width,
+        height: viewport.height,
+      });
+    }
+  }
+
+  return {
+    pageCount,
+    pages,
+    notes: `Rendered ${pageCount} PDF page(s) at 200 DPI vector fidelity.`,
+  };
+}
+
+/**
+ * Parses AutoCAD DXF file and renders entities to canvas, extracting layer symbols
+ */
+export interface DxfDeviceHit {
+  category: DeviceDetection['category'];
+  gangCount: number | null;
+  subType: string;
+  /** 3 = block/text name, 2 = layer name, 1 = fallback guess. */
+  strength: number;
+  matchedOn: string;
+}
+
+/**
+ * Reads a device type out of a block name, a text value or a layer name.
+ *
+ * Only tokens that name a device are accepted. A layer called LIGHTING holds the circuit
+ * lines of the whole plan, so it is deliberately NOT treated as a device layer: doing that
+ * turns every line on it into a fake switch.
+ */
+export function matchDxfDevice(raw: string): DxfDeviceHit | null {
+  const value = String(raw || '').toUpperCase().trim();
+  if (!value) return null;
+
+  const gang = (count: number): DxfDeviceHit => ({
+    category: 'light_switch',
+    gangCount: count,
+    subType: `${count}-Gang Smart Light Switch`,
+    strength: 2,
+    matchedOn: value,
+  });
+
+  // 4 -> 1, most specific first. Word boundaries keep "S14" from reading as "S1".
+  if (/\bS\s*-?\s*4\b|\bSW\s*-?\s*4\b|\bSWITCH\s*-?\s*4\b|\b4\s*-?\s*(G|GANG|GANGED)\b|\b4G\b/.test(value)) {
+    return gang(4);
+  }
+  if (/\bS\s*-?\s*3\b|\bSW\s*-?\s*3\b|\bSWITCH\s*-?\s*3\b|\b3\s*-?\s*(G|GANG|GANGED)\b|\b3G\b/.test(value)) {
+    return gang(3);
+  }
+  if (/\bS\s*-?\s*2\b|\bSW\s*-?\s*2\b|\bSWITCH\s*-?\s*2\b|\b2\s*-?\s*(G|GANG|GANGED)\b|\b2G\b/.test(value)) {
+    return gang(2);
+  }
+  if (/\bS\s*-?\s*1\b|\bSW\s*-?\s*1\b|\bSWITCH\s*-?\s*1\b|\b1\s*-?\s*(G|GANG|GANGED)\b|\b1G\b/.test(value)) {
+    return gang(1);
+  }
+
+  if (/SHUTTER|CURTAIN|BLIND|ROLLER|BLIND/.test(value)) {
+    return {
+      category: 'shutter_switch',
+      gangCount: null,
+      subType: 'Motorized Roller Shutter Switch',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/THERMOSTAT|FCU|HVAC|AC[_ -]?(CONTROL|UNIT|THERMO)|AIR[_ -]?COND/.test(value)) {
+    return {
+      category: 'ac_control',
+      gangCount: null,
+      subType: 'Smart AC Thermostat',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/GATEWAY|HUB|CONTROLLER/.test(value)) {
+    return {
+      category: 'gateway',
+      gangCount: null,
+      subType: 'Smart Gateway / Hub',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+
+  // A bare SWITCH / SW layer or block with no gang number: keep it, gang unknown, needs review.
+  if (/^SWITCH(ES)?$|^SW$|^SWITCHES$/.test(value)) {
+    return {
+      category: 'light_switch',
+      gangCount: null,
+      subType: 'Light Switch (gang not readable from DXF)',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+
+  return null;
+}
+
+interface DxfCandidate extends DxfDeviceHit {
+  x: number; // normalized 0..1000
+  y: number;
+  layer: string;
+  entityType: string;
+}
+
+function entityAnchor(ent: any): { x: number; y: number } | null {
+  if (ent?.position && Number.isFinite(ent.position.x) && Number.isFinite(ent.position.y)) {
+    return { x: ent.position.x, y: ent.position.y };
+  }
+  if (ent?.startPoint && Number.isFinite(ent.startPoint.x) && Number.isFinite(ent.startPoint.y)) {
+    return { x: ent.startPoint.x, y: ent.startPoint.y };
+  }
+  if (ent?.center && Number.isFinite(ent.center.x) && Number.isFinite(ent.center.y)) {
+    return { x: ent.center.x, y: ent.center.y };
+  }
+  if (Array.isArray(ent?.vertices) && ent.vertices.length > 0) {
+    const v = ent.vertices[0];
+    if (Number.isFinite(v?.x) && Number.isFinite(v?.y)) return { x: v.x, y: v.y };
+  }
+  return null;
+}
+
+/**
+ * Parses an AutoCAD DXF file fully offline and reads the device symbols out of its own
+ * geometry: block inserts, text labels and device-named layers. No network call is made.
+ */
+export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
+  const text = await file.text();
+  const parser = new DxfParser();
+  let dxf: any;
+
+  try {
+    dxf = parser.parseSync(text);
+  } catch (err: any) {
+    throw new Error(`DXF Parsing failed: ${err.message || 'Corrupted DXF file'}`);
+  }
+
+  if (!dxf || !dxf.entities) {
+    throw new Error('DXF file contains no drawable entities or blocks.');
+  }
+
+  const layers = dxf.tables?.layer?.layers ? Object.keys(dxf.tables.layer.layers) : [];
+  const entities: any[] = dxf.entities;
+
+  // Bounding box over every entity that carries a usable point.
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (const ent of entities) {
+    const anchor = entityAnchor(ent);
+    if (anchor) {
+      minX = Math.min(minX, anchor.x);
+      maxX = Math.max(maxX, anchor.x);
+      minY = Math.min(minY, anchor.y);
+      maxY = Math.max(maxY, anchor.y);
+    }
+    if (Array.isArray(ent.vertices)) {
+      for (const v of ent.vertices) {
+        if (Number.isFinite(v?.x) && Number.isFinite(v?.y)) {
+          minX = Math.min(minX, v.x);
+          maxX = Math.max(maxX, v.x);
+          minY = Math.min(minY, v.y);
+          maxY = Math.max(maxY, v.y);
+        }
+      }
+    }
+  }
+
+  if (minX === Infinity) {
+    minX = 0;
+    maxX = 1000;
+    minY = 0;
+    maxY = 1000;
+  }
+
+  const spanX = Math.max(maxX - minX, 1);
+  const spanY = Math.max(maxY - minY, 1);
+
+  // Render the vector geometry so the drawing can be seen and clicked on.
+  const canvas = document.createElement('canvas');
+  const width = 1600;
+  const height = 1200;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+
+  const candidates: DxfCandidate[] = [];
+
+  if (ctx) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1;
+
+    const mapX = (x: number) => 60 + ((x - minX) / spanX) * (width - 120);
+    const mapY = (y: number) => height - 60 - ((y - minY) / spanY) * (height - 120);
+
+    for (const ent of entities) {
+      const layer = ent.layer || '0';
+      const isDeviceLayer = /^(S|SW)[1-4]$|SWITCH|SHUTTER|CURTAIN|HVAC|THERMO/i.test(layer);
+
+      ctx.strokeStyle = isDeviceLayer ? '#38bdf8' : '#475569';
+      ctx.lineWidth = isDeviceLayer ? 1.5 : 1;
+
+      if (ent.type === 'LINE' && Array.isArray(ent.vertices) && ent.vertices.length >= 2) {
+        ctx.beginPath();
+        ctx.moveTo(mapX(ent.vertices[0].x), mapY(ent.vertices[0].y));
+        ctx.lineTo(mapX(ent.vertices[1].x), mapY(ent.vertices[1].y));
+        ctx.stroke();
+      } else if (ent.type === 'LWPOLYLINE' && Array.isArray(ent.vertices)) {
+        ctx.beginPath();
+        ent.vertices.forEach((v: any, idx: number) => {
+          if (idx === 0) ctx.moveTo(mapX(v.x), mapY(v.y));
+          else ctx.lineTo(mapX(v.x), mapY(v.y));
+        });
+        if (ent.shape) ctx.closePath();
+        ctx.stroke();
+      } else if (ent.type === 'CIRCLE' && ent.center) {
+        const r = (ent.radius / spanX) * (width - 120);
+        ctx.beginPath();
+        ctx.arc(mapX(ent.center.x), mapY(ent.center.y), Math.max(r, 2), 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (ent.type === 'ARC' && ent.center) {
+        const r = (ent.radius / spanX) * (width - 120);
+        const start = ((ent.startAngle ?? 0) * Math.PI) / 180;
+        const endAngle = ((ent.endAngle ?? 360) * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.arc(mapX(ent.center.x), mapY(ent.center.y), Math.max(r, 2), start, endAngle);
+        ctx.stroke();
+      } else if (ent.type === 'INSERT' && ent.position) {
+        // A block reference is where a symbol actually sits on the plan.
+        const px = mapX(ent.position.x);
+        const py = mapY(ent.position.y);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px - 6, py);
+        ctx.lineTo(px + 6, py);
+        ctx.moveTo(px, py - 6);
+        ctx.lineTo(px, py + 6);
+        ctx.stroke();
+      }
+
+      const anchor = entityAnchor(ent);
+      if (!anchor) continue;
+
+      // A block insert or a text label names the device directly; a device-named layer is a
+      // weaker hint. Layer-only hits get clustered so one symbol cannot count many times.
+      const nameHit = matchDxfDevice(ent.name || ent.text || '');
+      const layerHit = matchDxfDevice(layer);
+      const hit = nameHit || layerHit;
+      if (!hit) continue;
+
+      const strength = ent.type === 'INSERT' ? 3 : nameHit ? 2 : 1;
+
+      candidates.push({
+        ...hit,
+        strength,
+        x: Math.round(((anchor.x - minX) / spanX) * 1000),
+        y: Math.round((1 - (anchor.y - minY) / spanY) * 1000),
+        layer,
+        entityType: ent.type || 'UNKNOWN',
+      });
+    }
+  }
+
+  // Cluster candidates that sit on the same spot: a symbol drawn from several lines on a
+  // device-named layer is one device, not one device per line.
+  const CLUSTER_RADIUS = 15; // out of 1000
+  const clusters: { x: number; y: number; best: DxfCandidate }[] = [];
+
+  for (const candidate of candidates.sort((a, b) => b.strength - a.strength)) {
+    const near = clusters.find(
+      cluster => Math.hypot(cluster.x - candidate.x, cluster.y - candidate.y) <= CLUSTER_RADIUS
+    );
+    if (!near) {
+      clusters.push({ x: candidate.x, y: candidate.y, best: candidate });
+      continue;
+    }
+    const bestGang = near.best.gangCount ?? 0;
+    const candidateGang = candidate.gangCount ?? 0;
+    if (
+      candidate.strength > near.best.strength ||
+      (candidate.strength === near.best.strength && candidateGang > bestGang)
+    ) {
+      near.best = candidate;
+    }
+  }
+
+  const extractedDetections: Partial<DeviceDetection>[] = clusters
+    .slice(0, 500)
+    .map(cluster => ({
+      category: cluster.best.category,
+      gangCount: cluster.best.gangCount,
+      subType: cluster.best.subType,
+      room: 'Unknown Room',
+      x: Math.max(1, Math.min(999, cluster.best.x)),
+      y: Math.max(1, Math.min(999, cluster.best.y)),
+      source: 'cad_vector' as const,
+      approximate: false,
+      isZigbeeRouter: true,
+      notes:
+        `Read from the DXF geometry, offline: ${cluster.best.entityType} matched on ` +
+        `"${cluster.best.matchedOn}" (layer ${cluster.best.layer}). No API call.`,
+    }));
+
+  return {
+    pageCount: 1,
+    pages: [
+      {
+        pageNumber: 1,
+        dataUrl: canvas.toDataURL('image/png'),
+        width,
+        height,
+      },
+    ],
+    extractedDetections,
+    layers,
+    notes:
+      `Parsed DXF vector geometry offline (${entities.length} entities, ${layers.length} layers, ` +
+      `${extractedDetections.length} device symbol(s)).`,
+  };
+}
+
+/**
+ * Validates DWG binary file format and returns structured diagnostic
+ */
+export async function validateDwgFile(file: File): Promise<{
+  isDwg: boolean;
+  versionHeader?: string;
+  recommendation: string;
+}> {
+  const buffer = await file.slice(0, 16).arrayBuffer();
+  const headerStr = new TextDecoder().decode(buffer);
+
+  if (headerStr.startsWith('AC10')) {
+    // Recognized AutoCAD DWG magic header (e.g. AC1032 = AutoCAD 2018-2024, AC1027 = 2013, AC1024 = 2010)
+    const versionMap: Record<string, string> = {
+      AC1032: 'AutoCAD 2018 - 2024 (R32)',
+      AC1027: 'AutoCAD 2013 - 2017 (R27)',
+      AC1024: 'AutoCAD 2010 - 2012 (R24)',
+      AC1021: 'AutoCAD 2007 - 2009 (R21)',
+    };
+    const verKey = headerStr.slice(0, 6);
+    const verName = versionMap[verKey] || `AutoCAD Format (${verKey})`;
+
+    return {
+      isDwg: true,
+      versionHeader: verName,
+      recommendation:
+        'DWG is Autodesk proprietary binary. To analyze this drawing with full layer and vector precision: open the file in AutoCAD or DWG TrueView and use "Save As DXF" or "Plot to PDF", then upload here.',
+    };
+  }
+
+  return {
+    isDwg: false,
+    recommendation: 'The uploaded file does not match standard AutoCAD DWG binary headers.',
+  };
+}

@@ -1,0 +1,485 @@
+/**
+ * Local RF placement advice for Zigbee and Wi-Fi.
+ *
+ * Pure geometry: no network, no API. It answers the three questions a site engineer
+ * actually asks before a first fix:
+ *
+ *   1. Where do I put the gateway / access point?
+ *   2. Which devices will not reach it?
+ *   3. What do I move or add?
+ *
+ * Basis (all of it visible to the user in `assumptions`):
+ *  - distance is measured in metres using the drawing's own width
+ *    (`zigbeeConfig.drawingScaleWidthMeters`, i.e. 1000 normalised units = that many metres),
+ *  - reach is the planner's indoor radius times a wall factor for the chosen wall type,
+ *  - on a mesh (Zigbee / Thread) a device can also reach the gateway through a nearby
+ *    mains-powered switch acting as a router, at 90% of its own reach,
+ *  - on Wi-Fi there is no routing between switches, so only the distance to the access
+ *    point counts,
+ *  - walls are NOT read from the plan. The wall type is applied as one blanket attenuation
+ *    factor, which is why the output calls out the devices sitting in the outer band where
+ *    a single wall decides the outcome.
+ */
+import { DeviceDetection, DrawingFile, SmartProtocol, ZigbeeHub, ZigbeeProjectConfig } from '../types';
+import { SMART_PROTOCOLS } from '../services/smartHardwareConfig';
+
+export interface PlacementDeviceIssue {
+  id: string;
+  label: string;
+  room: string;
+  pageNumber: number;
+  drawingName?: string;
+  distanceMeters: number | null;
+  why: string;
+}
+
+export interface PlacementPosition {
+  drawingId: string;
+  drawingName?: string;
+  pageNumber: number;
+  x: number;
+  y: number;
+  devicesCovered: number;
+  totalDevices: number;
+}
+
+export interface PlacementRecommendation {
+  protocol: SmartProtocol;
+  protocolLabel: string;
+  hubTypeName: string;
+  usesMeshRouting: boolean;
+  wallFactor: number;
+  effectiveRadiusMeters: number;
+  hubsPlaced: number;
+  hubsNeeded: number;
+  devicesPerHub: number;
+  currentCoveragePercent: number;
+  recommendedCoveragePercent: number;
+  bestPosition: PlacementPosition | null;
+  extraPositions: PlacementPosition[];
+  outOfRange: PlacementDeviceIssue[];
+  marginal: PlacementDeviceIssue[];
+  actions: string[];
+  assumptions: string[];
+}
+
+const WALL_FACTORS: Record<string, { mesh: number; wifi: number }> = {
+  concrete_brick: { mesh: 0.8, wifi: 0.65 },
+  drywall_gypsum: { mesh: 0.95, wifi: 0.85 },
+  open_plan: { mesh: 1.1, wifi: 1.1 },
+};
+
+const WALL_LABELS: Record<string, string> = {
+  concrete_brick: 'concrete / brick',
+  drywall_gypsum: 'drywall / gypsum',
+  open_plan: 'open layout',
+};
+
+function protocolUsesMesh(protocol: SmartProtocol): boolean {
+  // Thread is the same 802.15.4 mesh as Zigbee. Matter runs over Thread or Wi-Fi; treat it as
+  // the mesh case because that is how it is specified on these projects.
+  return protocol === 'zigbee' || protocol === 'thread' || protocol === 'matter';
+}
+
+function protocolForRadius(protocol: SmartProtocol): SmartProtocol {
+  return protocolUsesMesh(protocol) ? 'zigbee' : 'wifi';
+}
+
+function labelFor(device: DeviceDetection): string {
+  return device.subType || device.category;
+}
+
+interface Group {
+  key: string;
+  drawingId: string;
+  pageNumber: number;
+  devices: DeviceDetection[];
+}
+
+function groupByPage(devices: DeviceDetection[]): Group[] {
+  const groups = new Map<string, Group>();
+  for (const device of devices) {
+    if (device.x === null || device.y === null) continue;
+    const pageNumber = device.pageNumber || 1;
+    const key = `${device.drawingId}#${pageNumber}`;
+    if (!groups.has(key)) {
+      groups.set(key, { key, drawingId: device.drawingId, pageNumber, devices: [] });
+    }
+    groups.get(key)!.devices.push(device);
+  }
+  return Array.from(groups.values());
+}
+
+interface Point {
+  x: number;
+  y: number;
+}
+
+function distanceMeters(a: Point, b: Point, metersPerUnit: number): number {
+  const dx = (a.x - b.x) * metersPerUnit;
+  const dy = (a.y - b.y) * metersPerUnit;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+/**
+ * For every device, how far it is from the nearest *other* mains-powered device that can
+ * route for it. On Wi-Fi this is not used at all.
+ */
+function nearestRouterDistances(devices: DeviceDetection[], metersPerUnit: number): number[] {
+  return devices.map((device, index) => {
+    let best = Infinity;
+    devices.forEach((other, otherIndex) => {
+      if (otherIndex === index) return;
+      if (!other.isZigbeeRouter) return;
+      if (other.x === null || other.y === null) return;
+      const dist = distanceMeters(device as Point, other as Point, metersPerUnit);
+      if (dist < best) best = dist;
+    });
+    return best;
+  });
+}
+
+interface CoverageResult {
+  covered: boolean[];
+  coveredCount: number;
+}
+
+function coverageAt(
+  position: Point,
+  devices: DeviceDetection[],
+  routerDistances: number[],
+  radius: number,
+  usesMesh: boolean,
+  metersPerUnit: number
+): CoverageResult {
+  const covered: boolean[] = [];
+  let coveredCount = 0;
+
+  devices.forEach((device, index) => {
+    const direct = distanceMeters(position, device as Point, metersPerUnit);
+    const effective = usesMesh
+      ? Math.min(direct, routerDistances[index] * 0.9)
+      : direct;
+    const ok = effective <= radius;
+    covered.push(ok);
+    if (ok) coveredCount++;
+  });
+
+  return { covered, coveredCount };
+}
+
+function candidatePositions(devices: DeviceDetection[], radiusMeters: number, metersPerUnit: number): Point[] {
+  const xs = devices.map(d => d.x as number);
+  const ys = devices.map(d => d.y as number);
+  const padding = Math.min(200, (radiusMeters / Math.max(metersPerUnit, 0.0001)) * 0.5);
+
+  const minX = Math.max(0, Math.min(...xs) - padding);
+  const maxX = Math.min(1000, Math.max(...xs) + padding);
+  const minY = Math.max(0, Math.min(...ys) - padding);
+  const maxY = Math.min(1000, Math.max(...ys) + padding);
+
+  const STEPS = 14;
+  const points: Point[] = [];
+  for (let i = 0; i <= STEPS; i++) {
+    for (let j = 0; j <= STEPS; j++) {
+      points.push({
+        x: Math.round(minX + ((maxX - minX) * i) / STEPS),
+        y: Math.round(minY + ((maxY - minY) * j) / STEPS),
+      });
+    }
+  }
+  return points;
+}
+
+export function buildPlacementRecommendation(
+  detections: DeviceDetection[],
+  config: ZigbeeProjectConfig,
+  hubs: ZigbeeHub[],
+  protocol: SmartProtocol,
+  drawings: DrawingFile[] = []
+): PlacementRecommendation {
+  const drawingName = (drawingId: string) =>
+    drawings.find(drawing => drawing.id === drawingId)?.name;
+  const where = (position: { drawingId: string; pageNumber: number }) => {
+    const name = drawingName(position.drawingId);
+    return name ? `"${name}" page ${position.pageNumber}` : `page ${position.pageNumber}`;
+  };
+  const usesMesh = protocolUsesMesh(protocol);
+  const wallKey = config.wallType || 'concrete_brick';
+  const wallFactor = (WALL_FACTORS[wallKey] || WALL_FACTORS.concrete_brick)[usesMesh ? 'mesh' : 'wifi'];
+  const radius = Math.max(1, (config.indoorRadiusMeters || 12) * wallFactor);
+  const metersPerUnit = Math.max(0.001, (config.drawingScaleWidthMeters || 25) / 1000);
+  const protocolDef = SMART_PROTOCOLS[protocolForRadius(protocol)];
+  const devicesPerHub = protocolDef.recommendedNodesPerHub || 64;
+
+  const placed = detections.filter(d => d.x !== null && d.y !== null);
+  const groups = groupByPage(detections);
+
+  const actions: string[] = [];
+  const assumptions: string[] = [
+    `Reach: ${config.indoorRadiusMeters || 12} m indoor radius × ${wallFactor} for ${WALL_LABELS[wallKey] || wallKey} = ${radius.toFixed(1)} m.`,
+    `Scale: the drawing width is set to ${(config.drawingScaleWidthMeters || 25).toFixed(1)} m, so distances are read from the plan's own scale.`,
+    usesMesh
+      ? 'Mesh: a device also reaches the gateway through a mains-powered switch within reach (90% of its radius), which is how Zigbee and Thread behave. The check does not trace that switch\'s own path back to the gateway, so treat a router hop as "likely", not proven.'
+      : 'Wi-Fi: switches do not repeat for each other, so only the distance to the access point counts.',
+    'Walls are not read from the plan. The wall type is one blanket factor, so treat the outer band of the radius as "one wall decides it".',
+  ];
+
+  if (placed.length === 0) {
+    return {
+      protocol,
+      protocolLabel: SMART_PROTOCOLS[protocol].name,
+      hubTypeName: SMART_PROTOCOLS[protocol].hubTypeName,
+      usesMeshRouting: usesMesh,
+      wallFactor,
+      effectiveRadiusMeters: Math.round(radius * 10) / 10,
+      hubsPlaced: hubs.length,
+      hubsNeeded: 0,
+      devicesPerHub,
+      currentCoveragePercent: 0,
+      recommendedCoveragePercent: 0,
+      bestPosition: null,
+      extraPositions: [],
+      outOfRange: [],
+      marginal: [],
+      actions: [
+        'No placed devices yet. Analyze a drawing first, then come back: the advice is calculated from device positions on the plan.',
+      ],
+      assumptions,
+    };
+  }
+
+  // --- current state: what the placed gateways cover right now
+  let currentCovered = 0;
+  const currentCoveredByGroup = new Map<string, number>();
+  const outOfRange: PlacementDeviceIssue[] = [];
+  const marginal: PlacementDeviceIssue[] = [];
+
+  groups.forEach(group => {
+    const groupHubs = hubs.filter(
+      hub => hub.drawingId === group.drawingId && (hub.pageNumber || 1) === group.pageNumber
+    );
+    const routerDistances = usesMesh
+      ? nearestRouterDistances(group.devices, metersPerUnit)
+      : group.devices.map(() => Infinity);
+
+    group.devices.forEach((device, index) => {
+      let nearestHub = Infinity;
+      groupHubs.forEach(hub => {
+        const dist = distanceMeters(device as Point, hub as Point, metersPerUnit);
+        if (dist < nearestHub) nearestHub = dist;
+      });
+
+      const direct = Number.isFinite(nearestHub) ? nearestHub : Infinity;
+      // No gateway on this page means nothing is coordinated, so a nearby mains switch
+      // cannot pull the device into range.
+      const effective =
+        groupHubs.length === 0 ? Infinity : usesMesh ? Math.min(direct, routerDistances[index] * 0.9) : direct;
+
+      if (effective <= radius) {
+        currentCovered++;
+        currentCoveredByGroup.set(group.key, (currentCoveredByGroup.get(group.key) || 0) + 1);
+        if (effective > radius * 0.6) {
+          marginal.push({
+            id: device.id,
+            label: labelFor(device),
+            room: device.room || 'Unknown Room',
+            pageNumber: group.pageNumber,
+            drawingName: drawingName(group.drawingId),
+            distanceMeters: Math.round(effective * 10) / 10,
+            why: `${effective.toFixed(1)} m of a ${radius.toFixed(1)} m reach — the outer band, where one ${WALL_LABELS[wallKey] || wallKey} wall drops it.`,
+          });
+        }
+      } else {
+        outOfRange.push({
+          id: device.id,
+          label: labelFor(device),
+          room: device.room || 'Unknown Room',
+          pageNumber: group.pageNumber,
+          drawingName: drawingName(group.drawingId),
+          distanceMeters: Number.isFinite(effective) ? Math.round(effective * 10) / 10 : null,
+          why:
+            groupHubs.length === 0
+              ? 'No gateway or access point placed on this page yet.'
+              : !Number.isFinite(effective)
+                ? 'No placed gateway and no reachable mains router.'
+                : `${effective.toFixed(1)} m away against a ${radius.toFixed(1)} m reach.`,
+        });
+      }
+    });
+  });
+
+  const currentCoveragePercent = placed.length > 0 ? Math.round((currentCovered / placed.length) * 100) : 0;
+
+  // --- best single position per page, then extra positions for capacity
+  const pageResults: PlacementPosition[] = [];
+  const extraPositions: PlacementPosition[] = [];
+  const hubsNeeded = Math.max(1, Math.ceil(placed.length / devicesPerHub));
+
+  groups.forEach(group => {
+    const routerDistances = usesMesh
+      ? nearestRouterDistances(group.devices, metersPerUnit)
+      : group.devices.map(() => Infinity);
+
+    const candidates = candidatePositions(group.devices, radius, metersPerUnit);
+    let best: { point: Point; coveredCount: number } | null = null;
+
+    for (const point of candidates) {
+      const result = coverageAt(point, group.devices, routerDistances, radius, usesMesh, metersPerUnit);
+      const score = result.coveredCount;
+      const centroidDistance =
+        group.devices.reduce((sum, device) => sum + distanceMeters(point, device as Point, metersPerUnit), 0) /
+        group.devices.length;
+
+      const bestCentroid = best
+        ? group.devices.reduce(
+            (sum, device) => sum + distanceMeters(best!.point, device as Point, metersPerUnit),
+            0
+          ) / group.devices.length
+        : Infinity;
+
+      if (!best || score > best.coveredCount || (score === best.coveredCount && centroidDistance < bestCentroid)) {
+        best = { point, coveredCount: score };
+      }
+    }
+
+    if (!best) return;
+
+    const position: PlacementPosition = {
+      drawingId: group.drawingId,
+      drawingName: drawingName(group.drawingId),
+      pageNumber: group.pageNumber,
+      x: best.point.x,
+      y: best.point.y,
+      devicesCovered: best.coveredCount,
+      totalDevices: group.devices.length,
+    };
+
+    pageResults.push(position);
+
+    // More devices than one hub can carry: add a second position for the leftovers.
+    const remaining = group.devices.length - best.coveredCount;
+    if (remaining > 0 && group.devices.length > devicesPerHub) {
+      const covered = coverageAt(best.point, group.devices, routerDistances, radius, usesMesh, metersPerUnit);
+      const leftovers = group.devices.filter((_, index) => !covered.covered[index]);
+      if (leftovers.length > 0) {
+        const secondCandidates = candidatePositions(leftovers, radius, metersPerUnit);
+        let second: { point: Point; coveredCount: number } | null = null;
+        for (const point of secondCandidates) {
+          if (distanceMeters(point, best.point, metersPerUnit) < radius * 0.8) continue;
+          const result = coverageAt(point, leftovers, routerDistances, radius, usesMesh, metersPerUnit);
+          if (!second || result.coveredCount > second.coveredCount) {
+            second = { point, coveredCount: result.coveredCount };
+          }
+        }
+        if (second) {
+          extraPositions.push({
+            drawingId: group.drawingId,
+            drawingName: drawingName(group.drawingId),
+            pageNumber: group.pageNumber,
+            x: second.point.x,
+            y: second.point.y,
+            devicesCovered: second.coveredCount,
+            totalDevices: group.devices.length,
+          });
+        }
+      }
+    }
+  });
+
+  pageResults.sort((a, b) => b.devicesCovered - a.devicesCovered);
+  const bestPos: PlacementPosition | null = pageResults.length > 0 ? pageResults[0] : null;
+  pageResults.slice(1).forEach(position => extraPositions.push(position));
+  const recommendedCoverage = bestPos
+    ? Math.round((bestPos.devicesCovered / Math.max(1, bestPos.totalDevices)) * 100)
+    : 0;
+
+  // --- concrete actions
+  if (bestPos) {
+    const groupHubs = hubs.filter(
+      hub => hub.drawingId === bestPos.drawingId && (hub.pageNumber || 1) === bestPos.pageNumber
+    );
+    const coveredNow = currentCoveredByGroup.get(`${bestPos.drawingId}#${bestPos.pageNumber}`) || 0;
+    const currentOnPage = Math.round((coveredNow / Math.max(1, bestPos.totalDevices)) * 100);
+
+    if (groupHubs.length === 0) {
+      actions.push(
+        `Place the ${protocolDef.hubTypeName} at X=${bestPos.x}, Y=${bestPos.y} on ${where(bestPos)}: it covers ${bestPos.devicesCovered} of ${bestPos.totalDevices} devices on that page (${recommendedCoverage}%).`
+      );
+    } else {
+      const best = groupHubs[0];
+      const improvement = recommendedCoverage - currentOnPage;
+      if (improvement >= 5) {
+        actions.push(
+          `Move "${best.name}" from X=${best.x}, Y=${best.y} to X=${bestPos.x}, Y=${bestPos.y}: coverage on that page goes from ${currentOnPage}% to ${recommendedCoverage}%.`
+        );
+      } else {
+        actions.push(
+          `The current position on ${where(bestPos)} is already close to the best one (${currentOnPage}% now, ${recommendedCoverage}% at X=${bestPos.x}, Y=${bestPos.y}). No move needed.`
+        );
+      }
+    }
+  }
+
+  extraPositions.slice(0, 2).forEach(position => {
+    const samePageAsBest =
+      bestPos && position.drawingId === bestPos.drawingId && position.pageNumber === bestPos.pageNumber;
+    if (samePageAsBest) return;
+    actions.push(
+      `${where(position)} has no hub of its own: add one at X=${position.x}, Y=${position.y} and it covers ${position.devicesCovered} of ${position.totalDevices} device(s) there.`
+    );
+  });
+
+  if (outOfRange.length > 0) {
+    const rooms = Array.from(new Set(outOfRange.map(item => item.room))).slice(0, 4).join(', ');
+    actions.push(
+      `${outOfRange.length} device(s) reach nothing today${rooms ? ` (${rooms})` : ''}. ${
+        hubsNeeded > hubs.length
+          ? `This project needs ${hubsNeeded} ${protocolDef.shortName} hub(s) for ${placed.length} devices and ${
+              hubs.length === 0 ? 'none is placed yet' : `only ${hubs.length} is placed`
+            }.`
+          : 'Move the hub to the recommended position first; if they still fail, add one more hub near them.'
+      }`
+    );
+  }
+
+  if (marginal.length > 0) {
+    actions.push(
+      `${marginal.length} device(s) sit in the outer band (${Math.round(radius * 0.6)}-${Math.round(radius)} m). ${
+        usesMesh
+          ? 'Put a mains-powered switch between the hub and them: on a mesh it becomes a repeater and pulls them back inside the radius.'
+          : 'Wi-Fi has no repeater here, so move the access point toward them or add a second AP.'
+      }`
+    );
+  }
+
+  if (hubs.length > hubsNeeded) {
+    actions.push(
+      `${hubs.length} hub(s) placed but ${hubsNeeded} needed for ${placed.length} devices at ${devicesPerHub} per hub. Check the extras are there for a reason (separate floors, outbuildings) or drop them.`
+    );
+  }
+
+  if (outOfRange.length === 0 && marginal.length === 0) {
+    actions.push('Every placed device is inside the reach with margin. Nothing to move.');
+  }
+
+  return {
+    protocol,
+    protocolLabel: SMART_PROTOCOLS[protocol].name,
+    hubTypeName: SMART_PROTOCOLS[protocol].hubTypeName,
+    usesMeshRouting: usesMesh,
+    wallFactor,
+    effectiveRadiusMeters: Math.round(radius * 10) / 10,
+    hubsPlaced: hubs.length,
+    hubsNeeded,
+    devicesPerHub,
+    currentCoveragePercent,
+    recommendedCoveragePercent: recommendedCoverage,
+    bestPosition: bestPos,
+    extraPositions,
+    outOfRange,
+    marginal,
+    actions,
+    assumptions,
+  };
+}
