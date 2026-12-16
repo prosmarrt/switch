@@ -81,7 +81,10 @@ const PREFERRED_MODEL_ORDER = [
   'gemini-3.5-flash-lite',
 ] as const;
 
-const HARD_TIMEOUT_MS = 60_000;
+// The fallback model can take close to a minute on a full sheet (measured 56 s on a 1280x913
+// plan), so the worker's own deadline sits above that. Below 60 s the request was being killed
+// mid-answer, which is what the client saw as a minute-long hang with a small error body.
+const HARD_TIMEOUT_MS = 100_000;
 const PER_ATTEMPT_TIMEOUT_MS = 20_000;
 const RETRY_PAUSE_MS = 3_000;
 const BUSY_ERROR_MESSAGE =

@@ -37,7 +37,9 @@ export async function runGeminiWithFallback(options: {
 
   let lastError = '';
   for (const model of PREFERRED_MODEL_ORDER) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // One attempt per model: two attempts on the slow model used up the whole deadline and left
+    // the client with a timeout instead of an answer.
+    for (let attempt = 0; attempt < 1; attempt++) {
       const remaining = hardDeadline - Date.now();
       if (remaining <= 500 || hardAbortController.signal.aborted) {
         return { busyError: 'The analysis took too long. Try a smaller drawing or try again.' };

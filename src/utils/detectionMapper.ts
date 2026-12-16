@@ -311,7 +311,9 @@ async function postAnalyzeDrawingRequest(payload: {
   quadrantHeight?: number;
 }): Promise<RawServerResponse> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 65_000);
+  // Above the worker's own 100 s deadline, so the client always receives the worker's reason
+  // instead of aborting first and inventing one.
+  const timeoutId = setTimeout(() => controller.abort(), 125_000);
 
   let response: Response;
   try {
