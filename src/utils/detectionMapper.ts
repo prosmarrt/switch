@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { CodeCounterSettings, SwitchCounterCrop } from './switchCounterEngine';
 import { buildGriddedImage } from './gridOverlay';
+import { apiRequestsSoFar } from '../services/geminiQueue';
 import { buildInkImage, nearestWallSide, verifyCandidate } from './markVerifier';
 import { loadImageElement, LocalScanSummary, runLocalDrawingAnalysis } from '../services/localAnalysis';
 import { geminiQueue } from '../services/geminiQueue';
@@ -81,6 +82,8 @@ export interface AnalysisOutcome {
   geminiError?: string;
   /** Local counter count, kept as a cross-check when Gemini did the counting. */
   localCheckCount?: number;
+  /** Requests this page actually sent to the API, retries included. */
+  apiRequests?: number;
   /** True when the local counter refused the page; no counts were produced. */
   blocked?: boolean;
   blockMessage?: string;
@@ -572,6 +575,7 @@ export async function analyzeDrawing(
     jpegQuality: 0.85,
   });
   const gridded = buildGriddedImage(img, { maxLongestSide: 2200, jpegQuality: 0.88 });
+  const requestsBefore = apiRequestsSoFar();
 
   let rawResult: RawServerResponse;
   try {
@@ -669,6 +673,7 @@ export async function analyzeDrawing(
   }
   rawResult = { ...rawResult, detections: verifiedDetections };
 
+  const apiRequests = Math.max(1, apiRequestsSoFar() - requestsBefore);
   const mapped = mapServerDetections(project, drawing, pageNumber, rawResult.detections);
 
   // Which side of the room each device sits on, read from the sheet itself.
@@ -688,13 +693,16 @@ export async function analyzeDrawing(
     detections: mapped,
     building: rawResult.building,
     unreadable: rawResult.unreadable,
-    drawingNotes: [rawResult.drawingNotes, verifierNote].filter(Boolean).join(' | '),
+    drawingNotes: [rawResult.drawingNotes, verifierNote, `${apiRequests} API request(s) for this page.`]
+      .filter(Boolean)
+      .join(' | '),
     detectedRooms: rawResult.detectedRooms,
     complete: true,
     unreadAreas: [],
     model: rawResult.model,
     approximate: false,
     blocked: false,
+    apiRequests,
   };
 }
 

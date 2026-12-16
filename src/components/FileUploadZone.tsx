@@ -97,13 +97,12 @@ function describeOutcome(drawing: DrawingFile, result: AnalysisOutcome): string 
   const reviewNote = review > 0 ? `, ${review} marked "Check this one"` : '';
 
   if (result.path === 'gemini') {
-    const check =
-      typeof result.localCheckCount === 'number'
-        ? ` Local counter cross-check: ${result.localCheckCount}.`
-        : '';
+    const requests = result.apiRequests
+      ? ` ${result.apiRequests} API request(s) for this page.`
+      : '';
     return count === 0
-      ? `Gemini found no control symbols on ${drawing.name}.${check}`
-      : `Gemini read ${count} device(s) from ${drawing.name}${reviewNote}.${check}`;
+      ? `Gemini found no control symbols on ${drawing.name}.${requests}`
+      : `Gemini read ${count} device(s) from ${drawing.name}${reviewNote}.${requests}`;
   }
 
   const why = result.geminiError ? ` Gemini was skipped: ${result.geminiError}` : '';

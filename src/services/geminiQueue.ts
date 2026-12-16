@@ -32,6 +32,15 @@ export interface GeminiJobSnapshot {
 
 export type GeminiQueueListener = (snapshot: GeminiJobSnapshot[]) => void;
 
+/**
+ * Every request the app actually sends to the API, counted. One analysis is one request; a retry
+ * after a 429 is a second one, and the user is told about it rather than it happening quietly.
+ */
+let apiRequestCount = 0;
+export function apiRequestsSoFar(): number {
+  return apiRequestCount;
+}
+
 export interface GeminiQueueSettings {
   minGapMs: number;
   maxAttempts: number;
@@ -224,6 +233,7 @@ class GeminiRequestQueue {
         }
 
         job.attempt += 1;
+        apiRequestCount += 1;
         job.status = 'running';
         job.retryAt = null;
         this.emit();
