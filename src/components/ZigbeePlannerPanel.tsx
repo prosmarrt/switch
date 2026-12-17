@@ -188,7 +188,9 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             </span>
             <span className="text-xs text-slate-400">
               of devices in range
-              {status.suggestedCoordinatorCount > 0 ? ' (with the suggested position)' : ''}
+              {status.suggestedCoordinatorCount > 0
+                ? ' — estimated, assuming the suggested gateway is installed'
+                : ''}
             </span>
           </div>
           <div className="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">

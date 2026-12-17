@@ -22,6 +22,7 @@
  */
 import { DeviceDetection, DrawingFile, SmartProtocol, ZigbeeHub, ZigbeeProjectConfig } from '../types';
 import { SMART_PROTOCOLS } from '../services/smartHardwareConfig';
+import { withoutDuplicateSheets } from './sheetIdentity';
 import { collectCoordinatorHubs, isMeshRouter, verticalScaleByDrawing } from './calculator';
 
 export interface PlacementDeviceIssue {
@@ -399,6 +400,8 @@ export function buildPlacementRecommendation(
   protocol: SmartProtocol,
   drawings: DrawingFile[] = []
 ): PlacementRecommendation {
+  // A sheet uploaded twice is one sheet: nothing below may count its devices twice.
+  detections = withoutDuplicateSheets(detections, drawings);
   const drawingName = (drawingId: string) =>
     drawings.find(drawing => drawing.id === drawingId)?.name;
   const wallsFor = (drawingId: string): WallSegment[] =>
@@ -783,7 +786,21 @@ export function buildPlacementRecommendation(
 
   pageResults.sort((a, b) => b.devicesCovered - a.devicesCovered);
   const bestPos: PlacementPosition | null = pageResults.length > 0 ? pageResults[0] : null;
-  pageResults.slice(1).forEach(position => extraPositions.push(position));
+  // One coordinator per floor, not one per sheet. A second sheet of a floor that already has its
+  // point is not a second gateway: the floor's gateway serves the floor. Counting per sheet is what
+  // turned three uploads into "3 gateways needed".
+  const floorOf = (position: PlacementPosition) => {
+    const drawing = drawings.find(candidate => candidate.id === position.drawingId);
+    return drawing?.floorId || position.drawingId;
+  };
+  const floorsWithPoint = new Set<string>();
+  if (bestPos) floorsWithPoint.add(floorOf(bestPos));
+  pageResults.slice(1).forEach(position => {
+    const floor = floorOf(position);
+    if (floorsWithPoint.has(floor)) return;
+    floorsWithPoint.add(floor);
+    extraPositions.push(position);
+  });
   const recommendedCoverage = bestPos
     ? Math.round((bestPos.devicesCovered / Math.max(1, bestPos.totalDevices)) * 100)
     : 0;

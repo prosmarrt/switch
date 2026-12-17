@@ -12,6 +12,7 @@
  */
 
 import { DeviceDetection, DrawingFile, SmartProtocol, SwitchHardwareType, ZigbeeProjectConfig, isLoadPoint } from '../types';
+import { withoutDuplicateSheets } from './sheetIdentity';
 import { buildPlacementRecommendation, PlacementRecommendation } from './placementAdvisor';
 import { getProductSkuDetails } from '../services/smartHardwareConfig';
 
@@ -149,6 +150,8 @@ export function buildInstallationPlan(
   const architecture: InstallationPlan['architecture'] =
     hardware === 'knx_panel' ? 'knx_panel' : protocol === 'wifi' ? 'wifi' : 'wireless';
 
+  // A sheet uploaded twice is one sheet: its devices and its gateway must not be counted twice.
+  detections = withoutDuplicateSheets(detections, drawings);
   const devices = detections.filter(d => !isLoadPoint(d.category));
   const metresPerUnit = Math.max(0.001, (config.drawingScaleWidthMeters || 25) / 1000);
   const aspectByDrawing: Record<string, number> = {};

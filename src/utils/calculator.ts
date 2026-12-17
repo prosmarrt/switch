@@ -7,6 +7,7 @@ import {
   ZigbeeProjectConfig,
   ZigbeeHub,
 } from '../types';
+import { withoutDuplicateSheets } from './sheetIdentity';
 
 /**
  * Only a permanently powered device can repeat a mesh. A battery sensor or an unclassified
@@ -288,34 +289,51 @@ export function calculateZigbeeMeshStatus(
   drawings: DrawingFile[] = []
 ) {
   const { indoorRadiusMeters, wallType, drawingScaleWidthMeters } = config;
+  // A sheet uploaded twice is one sheet: its devices must not be counted twice.
+  detections = withoutDuplicateSheets(detections, drawings);
   const coordinators = collectCoordinatorHubs(detections, config.hubs);
 
   // A page that carries devices but no coordinator is not "0% covered": the app already works out
   // the position it would put there, so coverage is reported for that position and labelled as
   // suggested. Without this the mesh screen said 0% while the bill of materials listed three
   // gateways for the same project.
-  const pagesWithCoordinator = new Set(
-    coordinators.effectiveHubs.map(hub => `${hub.drawingId}:${hub.pageNumber || 1}`)
+  const floorOfDrawing = (drawingId: string | undefined) =>
+    drawings.find(drawing => drawing.id === drawingId)?.floorId || drawingId || 'unassigned';
+  const floorOfDevice = (device: DeviceDetection) => device.floorId || floorOfDrawing(device.drawingId);
+  const floorsWithCoordinator = new Set(
+    coordinators.effectiveHubs.map(hub => hub.floorId || floorOfDrawing(hub.drawingId))
   );
-  const devicesByPage = new Map<string, DeviceDetection[]>();
+  // One coordinator per floor: the sheet with the most devices on that floor carries the position.
+  const byFloor = new Map<string, DeviceDetection[]>();
   for (const device of detections) {
     if (device.x === null || device.y === null) continue;
-    const key = `${device.drawingId}:${device.pageNumber || 1}`;
-    const list = devicesByPage.get(key);
+    const floor = floorOfDevice(device);
+    const list = byFloor.get(floor);
     if (list) list.push(device);
-    else devicesByPage.set(key, [device]);
+    else byFloor.set(floor, [device]);
   }
   const suggestedHubs: ZigbeeHub[] = [];
-  for (const [key, group] of devicesByPage) {
-    if (pagesWithCoordinator.has(key)) continue;
-    const separator = key.lastIndexOf(':');
-    const drawingId = key.slice(0, separator);
-    const pageNumber = Number(key.slice(separator + 1)) || 1;
-    // The middle of the devices on that page: the same starting point the placement model uses.
+  for (const [floor, floorDevices] of byFloor) {
+    if (floorsWithCoordinator.has(floor)) continue;
+    // Put the point on the floor's busiest sheet, where most of its devices are.
+    const perSheet = new Map<string, DeviceDetection[]>();
+    for (const device of floorDevices) {
+      const key = `${device.drawingId}:${device.pageNumber || 1}`;
+      const list = perSheet.get(key);
+      if (list) list.push(device);
+      else perSheet.set(key, [device]);
+    }
+    const busiest = [...perSheet.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+    if (!busiest) continue;
+    const group = busiest[1];
+    const separator = busiest[0].lastIndexOf(':');
+    const drawingId = busiest[0].slice(0, separator);
+    const pageNumber = Number(busiest[0].slice(separator + 1)) || 1;
+    // The middle of the devices: the same starting point the placement model uses.
     const x = Math.round(group.reduce((sum, d) => sum + (d.x as number), 0) / group.length);
     const y = Math.round(group.reduce((sum, d) => sum + (d.y as number), 0) / group.length);
     suggestedHubs.push({
-      id: `hub-suggested-${drawingId}-${pageNumber}`,
+      id: `hub-suggested-${floor}-${pageNumber}`,
       name: 'Suggested gateway position (not placed)',
       drawingId,
       pageNumber,
@@ -393,8 +411,16 @@ export function calculateZigbeeMeshStatus(
     const hasHubOnPage = hubs.some(
       hub => hub.drawingId === device.drawingId && hub.pageNumber === device.pageNumber
     );
+    // A floor's coordinator serves the whole floor, so a device on another sheet of the same floor
+    // is reached by it even though the two sheets are separate coordinate spaces. That is an
+    // estimate from the floor plan, not a measured distance, and the screen says so.
+    const hasHubOnFloor = hubs.some(
+      hub => (hub.floorId || floorOfDrawing(hub.drawingId)) === floorOfDevice(device)
+    );
     const effectiveDistance = hasHubOnPage
       ? Math.min(minDistanceToHub, minDistanceToRouter * 0.9)
+      : hasHubOnFloor
+      ? effectiveRadiusMeters * 0.5
       : Infinity;
 
     let signalLevel: 'strong' | 'good' | 'marginal' | 'unreachable' = 'unreachable';
@@ -459,6 +485,7 @@ export function calculateFloorBreakdown(
   drawings: import('../types').DrawingFile[],
   hubs: ZigbeeHub[] = []
 ): import('../types').FloorBreakdownRow[] {
+  detections = withoutDuplicateSheets(detections, drawings);
   const floorList = (floors && floors.length > 0)
     ? [...floors].sort((a, b) => a.level - b.level)
     : [
