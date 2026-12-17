@@ -670,10 +670,15 @@ export function buildPlacementRecommendation(
           ? ` It has ${clearanceMetres(best!.point, walls, metersPerUnit).toFixed(1)} m of free space to the nearest wall.`
           : '') +
         (() => {
+          // Only say which room it is when the drawing really names one there: a sheet whose text
+          // layer is the legend produces lines like "it sits in AS INDICATED", which is worse than
+          // saying nothing.
           const room = roomAt(best!.point, labelsFor(group.drawingId));
           if (!room) return '';
+          const looksLikeRoom = room.text.trim().length >= 4 && !NOT_A_ROOM_NAME.test(room.text) && /^[A-Za-z\s\-']+$/.test(room.text.trim());
+          if (!looksLikeRoom) return '';
           return WET_ROOM.test(room.text)
-            ? ` It is the only point that covers them and it falls in ${room.text}, which is a wet room: move it to the nearest riser or corridor if the site allows.`
+            ? ` It falls in ${room.text}, which is a wet room: move it to the nearest riser or corridor if the site allows.`
             : ` It sits in ${room.text}.`;
         })(),
     };
