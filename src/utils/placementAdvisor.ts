@@ -574,7 +574,15 @@ export function buildPlacementRecommendation(
       point.y >= Math.min(...deviceYs) - padY &&
       point.y <= Math.max(...deviceYs) + padY;
 
-    const labels = labelsFor(group.drawingId);
+    // Only names printed near the devices are room names; the rest of the text layer is the title
+    // block and the legend ("CREEK TOWN", "AS INDICATED").
+    const labels = labelsFor(group.drawingId).filter(label =>
+      group.devices.some(device => {
+        const dx = (device.x as number) - label.x;
+        const dy = (device.y as number) - label.y;
+        return Math.hypot(dx, dy) < 200;
+      })
+    );
     for (const point of candidates) {
       if (!inFootprint(point)) continue;
       if (!insideEnvelope(point, walls)) continue;

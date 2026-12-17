@@ -317,11 +317,15 @@ export function buildInstallationPlan(
         ]
       : [];
 
-  const accessPointCount = architecture === 'wifi' ? Math.max(1, placement.hubsNeeded || accessPoints.length) : 0;
+  // The bill of materials must carry the points the advice actually asks for: on Wi-Fi the
+  // coverage maths often needs more access points than the device-count rule does, and the BOM
+  // said "1 access point" while the plan listed four.
+  const accessPointCount =
+    architecture === 'wifi' ? Math.max(1, placement.hubsNeeded || 0, accessPoints.length) : 0;
   const gatewayCount =
     architecture === 'knx_panel'
       ? Math.max(1, new Set(rooms.map(r => r.floor)).size) // one bus line/IP interface per floor
-      : Math.max(1, placement.hubsNeeded);
+      : Math.max(1, placement.hubsNeeded, hubPositions.length);
 
   const knxChannels = rooms.reduce((sum, room) => sum + room.actuatorChannels, 0);
   const keypads = rooms.reduce((sum, room) => sum + room.keypads, 0);
