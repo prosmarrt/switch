@@ -82,14 +82,72 @@ function asCircle(sub: SubPath): { cx: number; cy: number; r: number } | null {
  */
 export function extractVectorSymbols(
   operatorList: { fnArray: number[]; argsArray: any[] },
-  viewport: { width: number; height: number },
-  ops: { constructPath: number; fill: number; eoFill: number; fillStroke: number; eoFillStroke: number }
+  viewport: { width: number; height: number; transform?: number[] },
+  ops: {
+    constructPath: number;
+    fill: number;
+    eoFill: number;
+    fillStroke: number;
+    eoFillStroke: number;
+    save?: number;
+    restore?: number;
+    transform?: number;
+    paintFormXObjectBegin?: number;
+    paintFormXObjectEnd?: number;
+  }
 ): VectorSymbol[] {
   const circles: { cx: number; cy: number; r: number; filled: boolean }[] = [];
   const segments: { a: [number, number]; b: [number, number]; len: number; ang: number }[] = [];
 
+  // The path coordinates in the display list are in the page's own content space, not in device
+  // space: an AutoCAD sheet draws its plan at a large scale and lets the page transform shrink it,
+  // so the raw numbers run to tens of thousands on an A2 page. The canvas renderer applies the
+  // matrix as it paints; we have to do the same, or every symbol lands in the wrong place.
+  const mul = (a: number[], b: number[]) => [
+    a[0] * b[0] + a[2] * b[1],
+    a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3],
+    a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4],
+    a[1] * b[4] + a[3] * b[5] + a[5],
+  ];
+  let ctm: number[] = (viewport.transform && viewport.transform.length === 6
+    ? viewport.transform.slice()
+    : [1, 0, 0, 1, 0, 0]) as number[];
+  const ctmStack: number[][] = [];
+  const toDevice = (p: [number, number]): [number, number] => [
+    ctm[0] * p[0] + ctm[2] * p[1] + ctm[4],
+    ctm[1] * p[0] + ctm[3] * p[1] + ctm[5],
+  ];
+
   for (let i = 0; i < operatorList.fnArray.length; i++) {
-    if (operatorList.fnArray[i] !== ops.constructPath) continue;
+    const fn = operatorList.fnArray[i];
+    if (ops.save !== undefined && fn === ops.save) {
+      ctmStack.push(ctm.slice());
+      continue;
+    }
+    if (ops.restore !== undefined && fn === ops.restore) {
+      const prev = ctmStack.pop();
+      if (prev) ctm = prev;
+      continue;
+    }
+    if (ops.transform !== undefined && fn === ops.transform) {
+      const m = operatorList.argsArray[i];
+      if (m && m.length === 6) ctm = mul(ctm, m);
+      continue;
+    }
+    if (ops.paintFormXObjectBegin !== undefined && fn === ops.paintFormXObjectBegin) {
+      ctmStack.push(ctm.slice());
+      const m = operatorList.argsArray[i]?.[0];
+      if (m && m.length === 6) ctm = mul(ctm, m);
+      continue;
+    }
+    if (ops.paintFormXObjectEnd !== undefined && fn === ops.paintFormXObjectEnd) {
+      const prev = ctmStack.pop();
+      if (prev) ctm = prev;
+      continue;
+    }
+    if (fn !== ops.constructPath) continue;
     const args = operatorList.argsArray[i];
     if (!args) continue;
     const paintOp = args[0];
@@ -97,7 +155,8 @@ export function extractVectorSymbols(
       paintOp === ops.fill || paintOp === ops.eoFill || paintOp === ops.fillStroke || paintOp === ops.eoFillStroke;
     const subPaths: number[][] = Array.isArray(args[1]) ? args[1] : [];
     for (const raw of subPaths) {
-      const sub = parseSubPath(Array.from(raw as number[]));
+      const sub0 = parseSubPath(Array.from(raw as number[]));
+      const sub = { ...sub0, pts: sub0.pts.map(p => toDevice(p as [number, number])) };
       const circle = asCircle(sub);
       if (circle) {
         circles.push({ ...circle, filled });
