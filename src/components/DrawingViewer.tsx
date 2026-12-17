@@ -102,6 +102,8 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   const [drawingPendingDelete, setDrawingPendingDelete] = useState<DrawingFile | null>(null);
   const [draggingUnplacedId, setDraggingUnplacedId] = useState<string | null>(null);
   const [placingUnplacedId, setPlacingUnplacedId] = useState<string | null>(null);
+  // The gateway on the plan behaves like a module: click it, and its own Remove button appears.
+  const [selectedHubId, setSelectedHubId] = useState<string | null>(null);
 
   // Active drawing resolution
   const activeDrawing = project.drawings.find(d => d.id === activeDrawingId) || project.drawings[0];
@@ -440,6 +442,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     if (placementMode === 'none') {
       if ((e.target as HTMLElement).tagName === 'DIV' && !(e.target as HTMLElement).dataset.pin) {
         onSelectDevice(null);
+        setSelectedHubId(null);
       }
       return;
     }
@@ -1119,6 +1122,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               data-pin="true"
               onClick={e => {
                 e.stopPropagation();
+                setSelectedHubId(hub.id);
               }}
               style={{
                 left: `${hub.x / 10}%`,
@@ -1152,7 +1156,11 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               }}
               title="Drag to move this gateway; the coverage follows it"
             >
-              <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-purple-600 border-2 border-white shadow-lg text-white font-bold text-[10px] hover:scale-125 transition-transform">
+              <div
+                className={`relative flex items-center justify-center w-8 h-8 rounded-lg bg-purple-600 border-2 shadow-lg text-white font-bold text-[10px] hover:scale-125 transition-transform ${
+                  selectedHubId === hub.id ? 'border-amber-300 ring-2 ring-amber-300' : 'border-white'
+                }`}
+              >
                 <Radio className="w-4 h-4 animate-pulse" />
               </div>
 
@@ -1172,16 +1180,28 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 );
               })()}
 
+              {/* Selected: the same Remove action a module has, in the same place under the marker */}
+              {selectedHubId === hub.id && (
+                <div className="absolute left-1/2 -translate-x-1/2 top-full mt-7 whitespace-nowrap flex items-center gap-1 rounded-lg bg-slate-900 border border-purple-500/60 px-1.5 py-1 shadow-xl">
+                  <span className="text-[10px] text-purple-200 font-bold px-1">{hub.name}</span>
+                  <button
+                    onClick={event => {
+                      event.stopPropagation();
+                      onDeleteHub(hub.id);
+                      setSelectedHubId(null);
+                    }}
+                    className="px-2 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-medium rounded text-[10px] flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" /> Remove
+                  </button>
+                </div>
+              )}
+
               {/* Tooltip */}
               <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:flex flex-col items-center bg-slate-900 border border-purple-500/60 text-slate-100 text-xs px-2.5 py-1.5 rounded-lg shadow-2xl whitespace-nowrap pointer-events-auto">
                 <span className="font-bold text-purple-300">{hub.name}</span>
                 <span className="text-[10px] text-slate-400">{hub.model}</span>
-                <button
-                  onClick={() => onDeleteHub(hub.id)}
-                  className="mt-1 text-[10px] text-rose-400 hover:text-rose-200 flex items-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" /> Remove Gateway
-                </button>
+                <span className="text-[10px] text-slate-500">click to select</span>
               </div>
             </div>
           ))}
