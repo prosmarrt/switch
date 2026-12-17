@@ -318,8 +318,8 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
     // and the count is simply the number of marks the user kept. One request per page.
     if (mode === 'marks') {
       const gridIn = body?.grid && typeof body.grid === 'object' ? body.grid : {};
-      const cols = Math.min(20, Math.max(2, Math.round(Number(gridIn.cols) || 12)));
-      const rows = Math.min(20, Math.max(2, Math.round(Number(gridIn.rows) || 9)));
+      const cols = Math.min(24, Math.max(2, Math.round(Number(gridIn.cols) || 12)));
+      const rows = Math.min(24, Math.max(2, Math.round(Number(gridIn.rows) || 9)));
       const lastColumn = String.fromCharCode(65 + cols - 1);
 
       const requestedCells: string[] = Array.isArray(inkCells)
@@ -353,8 +353,11 @@ FOR EACH SYMBOL RETURN
 - filled: true when the circle is solid, false when it is hollow, null when the symbol has no circle.
 - room: the room name printed on the sheet for that cell (for example "Master Bedroom"), copied as written. Use "Unassigned" when the sheet does not name the room around that cell. Never invent a room name.
 
+HOW MANY TO EXPECT
+A full floor plan of a flat or a villa floor carries roughly 20 to 40 switch and control symbols on the sheet. A sheet of that kind that comes back with fewer than fifteen entries has not been swept properly: go over the grid a second time, row by row, and report the symbols you skipped.
+
 RULES THAT MATTER
-- One entry per symbol, even when several symbols share one cell.
+- One entry per symbol, even when several symbols share one cell. Repeat the same cell id as many times as there are symbols in it.
 - NEVER report building elements as devices: windows (a double line or a boxed opening in a wall), doors and their swing arcs, curtains or drapes, wall lights (a half circle with two short lines), kitchen hobs and burners, sinks, furniture, dimension marks, text and hatching.
 - The only shutter that counts is the electric blind / roller-shutter SYMBOL (its own glyph on the sheet), category "shutter". A window or a curtain drawn as a building element is not a device and must not appear in the answer at all.
 - If you can see a switch-like symbol but cannot classify it, report it as "unknown" with its cell rather than dropping it.

@@ -638,7 +638,20 @@ export async function analyzeDrawing(
     maxLongestSide: 2200,
     jpegQuality: 0.85,
   });
-  const gridded = buildGriddedImage(img, { maxLongestSide: 2200, jpegQuality: 0.88 });
+  // The grid is sized from the page, not fixed: cells stay square and small enough that a dense
+  // plan does not pack a whole room's symbols into one cell, which is what made the model report
+  // 13 marks on a sheet that carries 29. More cells also give the pixel check a short search
+  // radius around each answer instead of a blind sweep across a quarter of the sheet.
+  const pageAspect =
+    ((img.naturalWidth || img.width) || 1) / ((img.naturalHeight || img.height) || 1);
+  const gridCols = pageAspect >= 1 ? 20 : Math.max(10, Math.min(20, Math.round(20 * pageAspect)));
+  const gridRows = Math.max(8, Math.min(20, Math.round(gridCols / pageAspect)));
+  const gridded = buildGriddedImage(img, {
+    maxLongestSide: 2800,
+    jpegQuality: 0.9,
+    cols: gridCols,
+    rows: gridRows,
+  });
   const legendImageBase64 = (await loadLegendDataUrl(project)) || undefined;
 
   // Every cell that holds drawing ink gets a yes/no decision from the model in the same request.
@@ -761,8 +774,7 @@ export async function analyzeDrawing(
     const cellRadiusPx =
       Math.hypot(inkForVerify.width / gridded.cols, inkForVerify.height / gridded.rows) / 2 + 4;
     const kept: typeof rawResult.detections = [];
-    const borderline: typeof rawResult.detections = [];
-    let discarded = 0;
+    const review: typeof rawResult.detections = [];
     for (const candidate of rawResult.detections) {
       const x = Number((candidate as any).xPercent);
       const y = Number((candidate as any).yPercent);
@@ -771,24 +783,30 @@ export async function analyzeDrawing(
         continue;
       }
       const result = verifyCandidate(inkForVerify, (x / 100) * 1000, (y / 100) * 1000, cellRadiusPx);
-      if (result.verdict === 'reject') {
-        discarded += 1;
+      if (result.verdict === 'match') {
+        // The mark goes where the glyph actually is, not where the cell centre was.
+        kept.push({ ...candidate, xPercent: (result.x / 1000) * 100, yPercent: (result.y / 1000) * 100 } as any);
         continue;
       }
-      if (result.verdict === 'borderline') {
-        borderline.push({ ...candidate, needsReview: true } as any);
-        continue;
-      }
-      // The mark goes where the glyph actually is, not where the cell centre was.
-      kept.push({ ...candidate, xPercent: (result.x / 1000) * 100, yPercent: (result.y / 1000) * 100 } as any);
+      // A point the pixel check cannot confirm is no longer thrown away. On a dense scan the
+      // check misses real symbols (a filled circle, a blurred ring, a symbol drawn in a way the
+      // scan does not model), and a symbol that silently disappears is a device missing from the
+      // tender. It reaches the user marked "check this one" instead, so the count keeps it and
+      // the drawing shows which marks to look at.
+      const anchored = result.radiusPx > 0;
+      review.push({
+        ...candidate,
+        needsReview: true,
+        xPercent: anchored ? (result.x / 1000) * 100 : (candidate as any).xPercent,
+        yPercent: anchored ? (result.y / 1000) * 100 : (candidate as any).yPercent,
+        notes: `${(candidate as any).notes || ''} Pixel check: ${result.reason}.`.trim(),
+      } as any);
     }
-    // Only a handful of borderline marks reach the user; the rest are simply not counted.
-    verifiedDetections = [...kept, ...borderline.slice(0, 5)];
+    verifiedDetections = [...kept, ...review];
     verifierNote =
-      `Pixel check: ${glyphCells.length || inkCells.length} cell(s) with a glyph; ` +
-      `AI answered ${rawResult.detections.length}; ` +
-      `${kept.length} confirmed, ${discarded} discarded` +
-      (borderline.length > 0 ? `, ${Math.min(5, borderline.length)} for a quick look.` : '.');
+      `Pixel check: ${kept.length} of ${rawResult.detections.length} mark(s) confirmed against the ` +
+      `drawing; ${review.length} kept and marked "check this one"` +
+      (glyphCells.length > 0 ? ` (the scan saw a glyph in ${glyphCells.length} grid cell(s)).` : '.');
   } catch (err) {
     console.warn('[analyze-drawing] Verifier unavailable, keeping the model positions:', err);
   }
