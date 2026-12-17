@@ -735,7 +735,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     min="0.2"
                     max="1.0"
                     step="0.05"
-                    value={project.zigbeeConfig.heatwaveIntensity}
+                    value={Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)}
                     onChange={e =>
                       onUpdateProjectConfig({
                         ...project.zigbeeConfig,
@@ -943,10 +943,10 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               <defs>
                 {/* Authentic 3-Tier Radio Heatwave Gradients */}
                 <radialGradient id="hubHeatwaveGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity={0.7 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="25%" stopColor="#06b6d4" stopOpacity={0.55 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="55%" stopColor="#f59e0b" stopOpacity={0.35 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="85%" stopColor="#ef4444" stopOpacity={0.15 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#10b981" stopOpacity={0.7 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="25%" stopColor="#06b6d4" stopOpacity={0.55 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="55%" stopColor="#f59e0b" stopOpacity={0.35 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="85%" stopColor="#ef4444" stopOpacity={0.15 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
                   <stop offset="100%" stopColor="#ef4444" stopOpacity="0" />
                 </radialGradient>
 
@@ -955,25 +955,25 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     the cloud is what a gateway screwed into a wall box actually delivers, not a
                     ceiling-mounted one. */}
                 <radialGradient id="rfStrongGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#22c55e" stopOpacity={0.75 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#22c55e" stopOpacity={0.6 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#22c55e" stopOpacity={0.75 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="70%" stopColor="#22c55e" stopOpacity={0.6 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
                   <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
                 </radialGradient>
                 <radialGradient id="rfGoodGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#eab308" stopOpacity={0.7 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#eab308" stopOpacity={0.5 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#eab308" stopOpacity={0.7 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="70%" stopColor="#eab308" stopOpacity={0.5 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
                   <stop offset="100%" stopColor="#eab308" stopOpacity="0" />
                 </radialGradient>
                 <radialGradient id="rfWeakGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#f97316" stopOpacity={0.6 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#f97316" stopOpacity={0.38 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#f97316" stopOpacity={0.6 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="70%" stopColor="#f97316" stopOpacity={0.38 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
                   <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
                 </radialGradient>
 
                 <radialGradient id="routerHeatwaveGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#06b6d4" stopOpacity={0.6 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="35%" stopColor="#38bdf8" stopOpacity={0.4 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#f59e0b" stopOpacity={0.25 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#06b6d4" stopOpacity={0.6 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="35%" stopColor="#38bdf8" stopOpacity={0.4 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
+                  <stop offset="70%" stopColor="#f59e0b" stopOpacity={0.25 * Math.max(0.6, project.zigbeeConfig.heatwaveIntensity)} />
                   <stop offset="100%" stopColor="#f59e0b" stopOpacity="0" />
                 </radialGradient>
 
