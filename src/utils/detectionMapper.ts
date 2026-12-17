@@ -327,7 +327,9 @@ async function postAnalyzeDrawingRequest(payload: {
   imageBase64: string;
   fileName: string;
   pageNumber: number;
-  mode: 'legend' | 'quadrant' | 'full' | 'marks';
+  mode: 'legend' | 'quadrant' | 'full' | 'marks' | 'combs';
+  /** Numbered close-ups for the comb pass. */
+  crops?: { imageBase64: string }[];
   grid?: { cols: number; rows: number };
   /** Grid cells that contain drawing ink, so the model decides each one. */
   inkCells?: string[];
@@ -810,6 +812,91 @@ export async function analyzeDrawing(
   } catch (err) {
     console.warn('[analyze-drawing] Verifier unavailable, keeping the model positions:', err);
   }
+  // The comb (the tick count that decides the gang count) cannot be read on the downscaled sheet
+  // the model sees: three ticks are two or three pixels apart there and it answers 1. Each mark is
+  // cut out of the drawing at its own resolution instead and the close-ups go back to the model,
+  // numbered, in one request (two when there are many), so it reads a 260 px symbol rather than a
+  // 10 px one. A mark whose comb cannot be read keeps its place, gets no gang count, and is flagged.
+  let combsRead = 0;
+  let combsMissing = 0;
+  try {
+    const nativeW = img.naturalWidth || img.width;
+    const nativeH = img.naturalHeight || img.height;
+    const side = Math.max(160, Math.min(420, Math.round(nativeW * 0.075)));
+    const targets = (verifiedDetections as any[]).filter(
+      det =>
+        det.category === 'light_switch' &&
+        Number.isFinite(Number(det.xPercent)) &&
+        Number.isFinite(Number(det.yPercent))
+    );
+    const cropCanvas = document.createElement('canvas');
+    cropCanvas.width = 260;
+    cropCanvas.height = 260;
+    const cropCtx = cropCanvas.getContext('2d');
+    if (cropCtx && targets.length > 0) {
+      const crops: { imageBase64: string }[] = [];
+      for (const det of targets) {
+        const px = (Number(det.xPercent) / 100) * nativeW;
+        const py = (Number(det.yPercent) / 100) * nativeH;
+        const originX = Math.max(0, Math.min(nativeW - side, Math.round(px - side / 2)));
+        const originY = Math.max(0, Math.min(nativeH - side, Math.round(py - side / 2)));
+        cropCtx.fillStyle = '#ffffff';
+        cropCtx.fillRect(0, 0, 260, 260);
+        cropCtx.drawImage(img, originX, originY, side, side, 0, 0, 260, 260);
+        crops.push({ imageBase64: cropCanvas.toDataURL('image/jpeg', 0.9) });
+      }
+
+      const BATCH = 12;
+      for (let start = 0; start < crops.length; start += BATCH) {
+        const batch = crops.slice(start, start + BATCH);
+        try {
+          const combResult: any = await geminiQueue.enqueue({
+            drawingId: drawing.id,
+            label: `${drawing.name} close-ups ${start + 1}-${start + batch.length}`,
+            task: () =>
+              postAnalyzeDrawingRequest({
+                imageBase64: batch[0].imageBase64,
+                fileName: drawing.name,
+                pageNumber,
+                mode: 'combs',
+                crops: batch,
+              }),
+          });
+          const answers: any[] = Array.isArray(combResult?.combs) ? combResult.combs : [];
+          for (const answer of answers) {
+            const position = Number(answer?.index) - 1;
+            if (!Number.isInteger(position) || position < 0 || position >= batch.length) continue;
+            const det = targets[start + position];
+            const ticks = typeof answer?.ticks === 'number' ? answer.ticks : null;
+            if (ticks !== null) {
+              det.gangCount = ticks;
+              det.strokeCount = ticks;
+              if (typeof answer?.filled === 'boolean') {
+                det.way = answer.filled ? 'twoWay' : 'oneWay';
+              }
+              combsRead += 1;
+            } else {
+              det.gangCount = null;
+              det.strokeCount = null;
+              det.needsReview = true;
+              combsMissing += 1;
+            }
+          }
+        } catch (err: any) {
+          combsMissing += batch.length;
+          console.warn('[analyze-drawing] Comb pass failed for a batch of close-ups:', err?.message || err);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[analyze-drawing] Comb pass could not be prepared:', err);
+  }
+  if (combsRead + combsMissing > 0) {
+    verifierNote +=
+      ` Comb (gangs) read from full-resolution close-ups on ${combsRead} mark(s)` +
+      (combsMissing > 0 ? `, ${combsMissing} unreadable and left for a look.` : '.');
+  }
+
   rawResult = { ...rawResult, detections: verifiedDetections };
 
   const apiRequests = Math.max(1, apiRequestsSoFar() - requestsBefore);

@@ -286,7 +286,7 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
       quadrantHeight = 100,
     } = body ?? {};
 
-    if (!imageBase64 || typeof imageBase64 !== 'string') {
+    if (mode !== 'combs' && (!imageBase64 || typeof imageBase64 !== 'string')) {
       return reply(400, {
         success: false,
         error: 'Drawing image data is required for analysis.',
@@ -297,6 +297,117 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
       return reply(503, {
         success: false,
         error: 'GEMINI_API_KEY is not configured on this Worker. Add it as a Worker secret.',
+      });
+    }
+
+    // MODE COMB — the gang count.
+    //
+    // The sheet is sent to the model shrunk to a couple of thousand pixels, where the three ticks
+    // of a 3-gang switch are two or three pixels apart and the model answers 1. This mode takes
+    // numbered close-ups cut from the drawing at its own resolution (one per mark) and asks only
+    // one question about each: how many strokes the comb carries. No counting, no positions.
+    if (mode === 'combs') {
+      const rawCrops: any[] = Array.isArray(body?.crops) ? body.crops.slice(0, 24) : [];
+      if (rawCrops.length === 0) {
+        return reply(400, { success: false, error: 'No symbol close-ups were supplied.' });
+      }
+      const parts: any[] = [
+        {
+          text:
+            `These ${rawCrops.length} images are numbered close-ups of switch symbols cut from one ` +
+            `electrical floor plan (${fileName}, page ${Number(pageNumber) || 1}). Each close-up is ` +
+            `about 260 px wide and shows one symbol.`,
+        },
+      ];
+      rawCrops.forEach((crop: any, i: number) => {
+        const parsedCrop = parseImageDataUrl(String(crop?.imageBase64 || ''));
+        if ('error' in parsedCrop) return;
+        parts.push({ text: `SYMBOL ${i + 1}:` });
+        parts.push({ inlineData: { mimeType: parsedCrop.mimeType, data: parsedCrop.cleanBase64 } });
+      });
+
+      const combsPrompt = `For every numbered symbol above, answer how many parallel strokes (the comb) the symbol carries.
+
+THE GLYPH
+A light switch on these drawings is a circle with a comb of short parallel strokes standing on a short stem. The number of strokes IS the gang count: one stroke is a 1-gang switch, three strokes is a 3-gang switch. A dimmer is a circle inside a circle and has no comb.
+
+RULES
+- Count the strokes only. Do not count the stem, the circle, the wire, a wall, hatching or text.
+- Answer null when the close-up does not clearly show the strokes. Never answer 1 just because you see one stroke or cannot tell them apart: a wrong 1 turns a 3-gang switch into a 1-gang switch and the whole gang total comes out a third of the truth.
+- filled: true when the circle is solid, false when it is hollow, null when there is no clear circle.
+- One entry per numbered symbol, index = its number above. Never skip one and never invent one.
+
+Return JSON ONLY matching the schema.`;
+
+      const combsSchema = {
+        type: Type.OBJECT,
+        properties: {
+          marks: {
+            type: Type.ARRAY,
+            description: 'One entry per numbered close-up, in order',
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                index: { type: Type.INTEGER, description: 'The number printed above that close-up, starting at 1' },
+                ticks: {
+                  type: Type.INTEGER,
+                  nullable: true,
+                  description: 'Number of parallel strokes on the comb (1-4), or null when they are not clearly visible',
+                },
+                filled: {
+                  type: Type.BOOLEAN,
+                  nullable: true,
+                  description: 'True when the circle is solid, false when hollow, null when there is no clear circle',
+                },
+              },
+              required: ['index', 'ticks'],
+            },
+          },
+        },
+        required: ['marks'],
+      };
+
+      const combsCall = await runGeminiWithFallback({
+        apiKey,
+        contents: { parts: [...parts, { text: combsPrompt }] },
+        responseSchema: combsSchema,
+        passLabel: 'analyze-drawing Combs',
+        contextTag: 'Symbol Combs',
+        hardAbortController,
+        hardDeadline,
+        requestStartedAt,
+      });
+
+      if ('busyError' in combsCall) {
+        return reply(503, { success: false, error: combsCall.busyError });
+      }
+      const combsText = combsCall.response.text;
+      if (!combsText || !String(combsText).trim()) {
+        return reply(502, { success: false, error: 'The AI model returned an empty answer for the close-ups.' });
+      }
+      let parsedCombs: any;
+      try {
+        parsedCombs = JSON.parse(stripJsonFences(String(combsText)));
+      } catch {
+        return reply(502, { success: false, error: 'The AI model returned invalid JSON for the close-ups.' });
+      }
+      const combs = (Array.isArray(parsedCombs?.marks) ? parsedCombs.marks : [])
+        .map((item: any) => {
+          const index = Number(item?.index);
+          const ticksRaw = typeof item?.ticks === 'number' && Number.isFinite(item.ticks) ? Math.round(item.ticks) : null;
+          return {
+            index: Number.isFinite(index) ? index : null,
+            ticks: ticksRaw !== null && ticksRaw >= 1 && ticksRaw <= 4 ? ticksRaw : null,
+            filled: typeof item?.filled === 'boolean' ? item.filled : null,
+          };
+        })
+        .filter((item: any) => item.index !== null);
+
+      return reply(200, {
+        success: true,
+        model: combsCall.answeredModel,
+        combs,
+        drawingNotes: `Read the comb on ${combs.length} close-up(s) at full resolution.`,
       });
     }
 
