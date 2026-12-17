@@ -249,6 +249,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           pageNumber: 1,
           category: d.category || 'light_switch',
           gangCount: d.category === 'light_switch' ? (d.gangCount ?? null) : null,
+          way: d.way ?? null,
           subType: d.subType || 'Smart Switch',
           room: d.room || 'Unknown Room',
           x: d.x ?? 500,
