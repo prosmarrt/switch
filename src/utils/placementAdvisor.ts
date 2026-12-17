@@ -370,6 +370,51 @@ function coverageFrom(
   return { covered, coveredCount: covered.filter(Boolean).length, metres };
 }
 
+/**
+ * How far the walls are from a point in every direction, as the largest of the nearest hits.
+ *
+ * A bathroom, a kitchen or a service shaft is a small closed room: whichever way you look from
+ * inside it, a wall is close. On a plan with no room names printed this is what tells those spaces
+ * apart from a bedroom or a living room, and it is read from the wall lines the drawing carries.
+ * Returns Infinity when the point is not boxed in (a ray runs out of the sheet without a wall).
+ */
+function smallRoomSpanMetres(
+  point: Point,
+  walls: WallSegment[],
+  metresPerUnit: number,
+  verticalScale: number,
+  capMetres = 8
+): number {
+  if (walls.length === 0) return Infinity;
+  const rays = 16;
+  let largestNearest = 0;
+  for (let i = 0; i < rays; i++) {
+    const angle = (i * 2 * Math.PI) / rays;
+    const dirX = Math.cos(angle);
+    const dirY = Math.sin(angle);
+    let nearest = Infinity;
+    for (const wall of walls) {
+      // Work in metres on both axes so the ray is a real direction on the floor.
+      const ax = (wall.a[0] - point.x) * metresPerUnit;
+      const ay = (wall.a[1] - point.y) * metresPerUnit * verticalScale;
+      const bx = (wall.b[0] - point.x) * metresPerUnit;
+      const by = (wall.b[1] - point.y) * metresPerUnit * verticalScale;
+      const ex = bx - ax;
+      const ey = by - ay;
+      const denominator = dirX * ey - dirY * ex;
+      if (Math.abs(denominator) < 1e-9) continue;
+      const t = (ax * ey - ay * ex) / denominator;
+      const u = (ax * dirY - ay * dirX) / denominator;
+      if (t <= 0.05 || t > capMetres) continue;
+      if (u < 0 || u > 1) continue;
+      if (t < nearest) nearest = t;
+    }
+    if (!Number.isFinite(nearest)) return Infinity;
+    if (nearest > largestNearest) largestNearest = nearest;
+  }
+  return largestNearest;
+}
+
 function candidatePositions(devices: DeviceDetection[], radiusMeters: number, metersPerUnit: number): Point[] {
   const xs = devices.map(d => d.x as number);
   const ys = devices.map(d => d.y as number);
@@ -596,6 +641,9 @@ export function buildPlacementRecommendation(
       const clearance = walls.length > 0 ? clearanceMetres(point, walls, metersPerUnit) : Infinity;
       // Under a metre of free space means a WC, a store or a duct: nobody mounts a coordinator there.
       if (clearance < 1.0) continue;
+      // A small closed room is a bathroom, a kitchen or a shaft, whether or not the sheet prints a
+      // name on it: every direction out of the point meets a wall within a few metres.
+      if (smallRoomSpanMetres(point, walls, metersPerUnit, verticalScale) < 3.2) continue;
       const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
       let worstMeters = 0;
       let sumMeters = 0;

@@ -474,6 +474,20 @@ export default function App() {
     }));
   };
 
+  // Dragging a gateway on the plan: the position is the only thing that changes, and every
+  // coverage number on screen is derived from it, so the screen follows the finger.
+  const handleMoveHub = (hubId: string, x: number, y: number) => {
+    updateCurrentProject(prev => ({
+      ...prev,
+      zigbeeConfig: {
+        ...prev.zigbeeConfig,
+        hubs: prev.zigbeeConfig.hubs.map(hub =>
+          hub.id === hubId ? { ...hub, x, y, ipOrLocationNotes: 'Moved by hand on the plan' } : hub
+        ),
+      },
+    }));
+  };
+
   const handleDeleteHub = (hubId: string) => {
     updateCurrentProject(prev => ({
       ...prev,
@@ -778,6 +792,7 @@ export default function App() {
             onAddDevice={handleAddDevice}
             onDeleteDevice={handleDeleteDevice}
             onAddHub={handleAddHub}
+            onMoveHub={handleMoveHub}
             onDeleteHub={handleDeleteHub}
             onUpdateProjectConfig={handleUpdateZigbeeConfig}
             onChangePage={handleChangePage}

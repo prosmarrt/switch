@@ -41,6 +41,8 @@ interface DrawingViewerProps {
   onAddDevice: (device: Omit<DeviceDetection, 'id'>) => void;
   onDeleteDevice: (deviceId: string) => void;
   onAddHub: (hub: Omit<ZigbeeHub, 'id'>) => void;
+  /** Drag a gateway to a new position: coverage follows the position. */
+  onMoveHub: (hubId: string, x: number, y: number) => void;
   onDeleteHub: (hubId: string) => void;
   onUpdateProjectConfig: (config: Project['zigbeeConfig']) => void;
   onChangePage: (pageNumber: number) => void;
@@ -65,6 +67,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   onAddDevice,
   onDeleteDevice,
   onAddHub,
+  onMoveHub,
   onDeleteHub,
   onUpdateProjectConfig,
   onChangePage,
@@ -803,6 +806,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           }`}
         >
           <div
+            data-drawing-canvas="true"
             onClick={handleCanvasClick}
             onDragOver={e => {
               e.preventDefault();
@@ -1017,8 +1021,33 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 left: `${hub.x / 10}%`,
                 top: `${hub.y / 10}%`,
                 transform: 'translate(-50%, -50%)',
+                touchAction: 'none',
               }}
-              className="absolute z-20 group cursor-pointer"
+              className="absolute z-20 group cursor-grab active:cursor-grabbing"
+              onPointerDown={event => {
+                // Drag the gateway itself: the point is what the coverage is computed from, so the
+                // numbers move with the finger instead of waiting for a new recommendation.
+                event.stopPropagation();
+                event.preventDefault();
+                const marker = event.currentTarget as HTMLElement;
+                const canvas = (marker.closest('[data-drawing-canvas]') || marker.parentElement) as HTMLElement | null;
+                if (!canvas) return;
+                const move = (pointerEvent: PointerEvent) => {
+                  const rect = canvas.getBoundingClientRect();
+                  const normX = Math.max(1, Math.min(999, Math.round(((pointerEvent.clientX - rect.left) / rect.width) * 1000)));
+                  const normY = Math.max(1, Math.min(999, Math.round(((pointerEvent.clientY - rect.top) / rect.height) * 1000)));
+                  onMoveHub(hub.id, normX, normY);
+                };
+                const stop = () => {
+                  window.removeEventListener('pointermove', move);
+                  window.removeEventListener('pointerup', stop);
+                  window.removeEventListener('pointercancel', stop);
+                };
+                window.addEventListener('pointermove', move);
+                window.addEventListener('pointerup', stop);
+                window.addEventListener('pointercancel', stop);
+              }}
+              title="Drag to move this gateway; the coverage follows it"
             >
               <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-purple-600 border-2 border-white shadow-lg text-white font-bold text-[10px] hover:scale-125 transition-transform">
                 <Radio className="w-4 h-4 animate-pulse" />
