@@ -411,8 +411,11 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     const reach = zigbeeStatus.effectiveRadiusMeters;
     // Only the devices on this sheet, counted once: the number can never be larger than the sheet's
     // own total, and a repeated upload of the same sheet is not a second set of devices.
+    // pageDetections is already one drawing and one page, so it is not de-duplicated again here:
+    // doing that dropped this sheet's own devices when the same file had been uploaded twice, and
+    // the counter then read "15/17" on a sheet of 29.
     const seen = new Set<string>();
-    const onPage = withoutDuplicateSheets(pageDetections, project.drawings).filter(d => {
+    const onPage = pageDetections.filter(d => {
       if (d.x === null || d.y === null) return false;
       const key = `${d.x}:${d.y}:${d.category}`;
       if (seen.has(key)) return false;
