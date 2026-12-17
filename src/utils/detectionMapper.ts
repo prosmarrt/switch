@@ -567,9 +567,10 @@ function runLocal(
   drawing: DrawingFile,
   pageNumber: number,
   img: HTMLImageElement,
-  codeSettings?: CodeCounterSettings
+  codeSettings?: CodeCounterSettings,
+  maxSide?: number
 ) {
-  return runLocalDrawingAnalysis(project, drawing, pageNumber, img, codeSettings);
+  return runLocalDrawingAnalysis(project, drawing, pageNumber, img, codeSettings, maxSide);
 }
 
 /**
@@ -603,7 +604,9 @@ export async function analyzeDrawing(
   // number it produces is labelled approximate. Until this branch existed the option was dead
   // code, so the button still went to Gemini.
   if (options.force === 'local') {
-    const local = runLocal(project, drawing, pageNumber, img, options.codeSettings);
+    // 1600 px on the long side is the size the counter's radius windows were measured at. A full
+    // 2400 px page makes the pixel sweep take minutes, which reads as a hang.
+    const local = runLocal(project, drawing, pageNumber, img, options.codeSettings, 1600);
     if (local.blocked) {
       throw new Error(
         `Nothing was counted on ${drawing.name}: the offline counter refused the page. ` +
