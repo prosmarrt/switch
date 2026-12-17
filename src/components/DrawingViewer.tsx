@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { Project, DeviceDetection, DeviceCategory, ZigbeeHub, DrawingFile, SwitchWay } from '../types';
 import { calculateZigbeeMeshStatus, gatewayDetectionsAsHubs } from '../utils/calculator';
+import { buildPlacementRecommendation } from '../utils/placementAdvisor';
 import { parsePdfFile, parseDxfFile, validateDwgFile } from '../services/drawingParser';
 import { vectorSymbolsToDetections } from '../utils/vectorPdf';
 import { ProSmartLogo } from './ProSmartLogo';
@@ -124,6 +125,39 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   );
 
   const zigbeeStatus = calculateZigbeeMeshStatus(placedDetections, project.zigbeeConfig, project.drawings);
+
+  // The gateway the coverage model would put on this sheet. It is drawn as a dashed "suggested"
+  // marker with its own signal cloud, so a plan that has nothing placed yet still shows where the
+  // gateway goes and what it would cover. Before this, a fresh project showed the switch marks and
+  // nothing else, and the gateway only appeared after a button nobody had pressed.
+  const placement = buildPlacementRecommendation(
+    placedDetections,
+    project.zigbeeConfig,
+    project.zigbeeConfig.hubs || [],
+    project.defaultProtocol || 'zigbee',
+    project.drawings
+  );
+  const suggestedHubs: ZigbeeHub[] = [
+    ...(placement.bestPosition ? [placement.bestPosition] : []),
+    ...placement.extraPositions,
+  ]
+    .filter(position => position.drawingId === activeDrawing?.id && position.pageNumber === activePage)
+    .filter(
+      position =>
+        !pageHubs.some(hub => Math.hypot((hub.x as number) - position.x, (hub.y as number) - position.y) < 25)
+    )
+    .map((position, index) => ({
+      id: `hub-suggested-${position.drawingId}-${position.pageNumber}-${index}`,
+      name: `GW ${pageHubs.length + index + 1} (suggested)`,
+      drawingId: position.drawingId,
+      pageNumber: position.pageNumber,
+      floorId: activeDrawing?.floorId,
+      x: position.x,
+      y: position.y,
+      model: 'Suggested by the coverage model',
+      maxChildNodes: placement.devicesPerHub,
+      ipOrLocationNotes: 'Suggested position: press Place here to make it real',
+    }));
   const selectedDevice = project.detections.find(d => d.id === selectedDeviceId);
 
   // Live switch counts for HUD ribbon
@@ -976,6 +1010,18 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     );
                   })}
 
+                  {/* The cloud of the position the model suggests, so a fresh sheet shows it */}
+                  {suggestedHubs.map(hub => {
+                    const r = zigbeeStatus.normalizedRadius;
+                    return (
+                      <g key={`heatwave-suggested-${hub.id}`} opacity={0.75}>
+                        <circle cx={hub.x} cy={hub.y} r={r} fill="url(#rfWeakGrad)" strokeDasharray="4 3" />
+                        <circle cx={hub.x} cy={hub.y} r={r * 0.8} fill="url(#rfGoodGrad)" />
+                        <circle cx={hub.x} cy={hub.y} r={r * 0.5} fill="url(#rfStrongGrad)" />
+                      </g>
+                    );
+                  })}
+
                   {/* Routers (Mains-powered switches) Heatwave Bloom */}
                   {placedDetections
                     .filter(d => d.isZigbeeRouter)
@@ -1139,6 +1185,56 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               </div>
             </div>
           ))}
+
+          {/* Suggested Gateway Marker: dashed, so it reads as advice and not as something installed */}
+          {suggestedHubs.map(hub => {
+            const { covered, total } = directCoverageForHub(hub);
+            const dead = total - covered;
+            return (
+              <div
+                key={hub.id}
+                data-pin="true"
+                style={{
+                  left: `${hub.x / 10}%`,
+                  top: `${hub.y / 10}%`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className="absolute z-20 group cursor-pointer"
+                title="Suggested gateway position: press Place here to make it real"
+              >
+                <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900/90 border-2 border-dashed border-purple-400 text-purple-200 shadow-lg">
+                  <Radio className="w-4 h-4" />
+                </div>
+                <div
+                  className={`absolute left-1/2 -translate-x-1/2 top-full mt-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] font-bold border ${
+                    dead === 0
+                      ? 'bg-emerald-600/90 border-emerald-300 text-white'
+                      : 'bg-rose-600/90 border-rose-300 text-white'
+                  }`}
+                >
+                  {covered}/{total} direct{dead > 0 ? ` · ${dead} dead` : ''}
+                </div>
+                <button
+                  onClick={event => {
+                    event.stopPropagation();
+                    onAddHub({
+                      name: `Gateway ${project.zigbeeConfig.hubs.length + 1}`,
+                      drawingId: hub.drawingId,
+                      pageNumber: hub.pageNumber,
+                      x: hub.x,
+                      y: hub.y,
+                      model: hub.model,
+                      maxChildNodes: hub.maxChildNodes,
+                      ipOrLocationNotes: 'Placed from the suggested position on the plan',
+                    });
+                  }}
+                  className="absolute left-1/2 -translate-x-1/2 top-full mt-4 whitespace-nowrap rounded bg-sky-600 hover:bg-sky-500 text-white text-[9px] font-bold px-1.5 py-0.5 shadow"
+                >
+                  Place here
+                </button>
+              </div>
+            );
+          })}
 
           {/* Placed Device Pins */}
           {placedDetections.map(device => {
