@@ -883,7 +883,18 @@ export async function analyzeDrawing(
             }
           }
         } catch (err: any) {
+          // The close-ups could not be read (usually the model's quota). The tick count the sheet
+          // pass guessed is then dropped rather than kept: a guessed 1 makes a 3-gang switch look
+          // like a 1-gang switch, and the gang total comes out a third of the truth. The mark stays
+          // on the drawing, with no gang count and flagged for a look.
           combsMissing += batch.length;
+          for (let i = 0; i < batch.length; i++) {
+            const det: any = targets[start + i];
+            if (!det) continue;
+            det.gangCount = null;
+            det.strokeCount = null;
+            det.needsReview = true;
+          }
           console.warn('[analyze-drawing] Comb pass failed for a batch of close-ups:', err?.message || err);
         }
       }
