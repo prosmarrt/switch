@@ -618,11 +618,16 @@ export function buildPlacementRecommendation(
       // fewer than one tucked in a corner); then be nearest on average.
       const sameCoverage = best !== null && result.coveredCount === best.coveredCount;
       const circulation = room !== null && CIRCULATION_ROOM.test(room.text) ? 1 : 0;
+      // Same number of devices covered: prefer the point that reaches more of them without a
+      // repeater. A coordinator that leans on 20 hops is not a good position even when the mesh
+      // technically connects.
       const better =
         !best ||
         result.coveredCount > best.coveredCount ||
-        (sameCoverage && worstMeters < best.worstMeters - 0.01) ||
+        (result.coveredCount === best.coveredCount && directCount > (best.directCount ?? 0)) ||
+        (sameCoverage && directCount === (best.directCount ?? 0) && worstMeters < best.worstMeters - 0.01) ||
         (sameCoverage &&
+          directCount === (best.directCount ?? 0) &&
           Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
           totalLossDb < best.totalLossDb) ||
         (sameCoverage &&
