@@ -28,7 +28,7 @@ export interface VectorSymbol {
   filled: boolean;
 }
 
-type SubPath = { pts: [number, number][]; closed: boolean };
+export type SubPath = { pts: [number, number][]; closed: boolean };
 
 function parseSubPath(coords: number[]): SubPath {
   const pts: [number, number][] = [];
@@ -68,14 +68,14 @@ function parseSubPath(coords: number[]): SubPath {
   return { pts, closed };
 }
 
-function asCircle(sub: SubPath): { cx: number; cy: number; r: number } | null {
+export function asCircle(sub: SubPath, minRadius = 2): { cx: number; cy: number; r: number } | null {
   if (!sub.closed || sub.pts.length < 8) return null;
   const n = sub.pts.length;
   const cx = sub.pts.reduce((sum, p) => sum + p[0], 0) / n;
   const cy = sub.pts.reduce((sum, p) => sum + p[1], 0) / n;
   const radii = sub.pts.map(p => Math.hypot(p[0] - cx, p[1] - cy));
   const r = radii.reduce((a, b) => a + b, 0) / n;
-  if (r < 2) return null;
+  if (r < minRadius) return null;
   const deviation = radii.reduce((a, b) => a + Math.abs(b - r), 0) / n / r;
   if (deviation > 0.12) return null;
   return { cx, cy, r };
@@ -198,7 +198,22 @@ export function extractVectorSymbols(
       }
     }
   }
+  return symbolsFromGeometry(circles, frames, segments, viewport);
+}
 
+/**
+ * The counting rule itself, shared by every geometry source.
+ *
+ * The PDF path feeds it device-space circles and strokes from pdf.js; the DXF path feeds it the
+ * same circles and strokes read from the drawing's own entities. Both must produce the same
+ * numbers for the same symbol, so the rule lives in one place.
+ */
+export function symbolsFromGeometry(
+  circles: { cx: number; cy: number; r: number; filled: boolean }[],
+  frames: { x0: number; y0: number; x1: number; y1: number }[],
+  segments: { a: [number, number]; b: [number, number]; len: number; ang: number }[],
+  viewport: { width: number; height: number }
+): VectorSymbol[] {
   // Everything below is measured in multiples of the circle's own radius, so it holds at any
   // viewport scale. Only the two absolute length gates are expressed against the page diagonal.
   const diagonal = Math.hypot(viewport.width, viewport.height) || 1;

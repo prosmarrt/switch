@@ -782,6 +782,7 @@ export default function App() {
             onUpdateProjectConfig={handleUpdateZigbeeConfig}
             onChangePage={handleChangePage}
             onAddDrawing={handleAddDrawing}
+            onAddDetections={handleAddDetections}
             onRemoveDrawing={handleRemoveDrawing}
             onSelectDrawing={setActiveDrawingId}
             activeDrawingId={activeDrawingId || currentProject.drawings[0]?.id || ''}

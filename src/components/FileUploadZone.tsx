@@ -241,6 +241,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             uploadedAt: Date.now(),
             analysisPath: 'dxf',
             analysisNote:
+              dxfResult.notes ||
               `Read offline from the DXF geometry: ${dxfResult.layers?.length ?? 0} layer(s), no API call.`,
           };
 
@@ -265,6 +266,14 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
           onAddDrawing(newDrawing, dxfResult.extractedDetections);
           if (fullDetections.length > 0) {
             onAddDetections(fullDetections);
+            const switches = fullDetections.filter(d => d.category === 'light_switch');
+            const gangs = switches.reduce((a, d) => a + (d.gangCount ?? 0), 0);
+            onShowToast?.(
+              switches.length > 0
+                ? `Read ${switches.length} switch symbol(s) and ${gangs} gang(s) from the DXF linework, no API used.`
+                : `Read ${fullDetections.length} device symbol(s) from the DXF geometry, no API used.`,
+              'success'
+            );
           }
         } else if (extension === 'dwg') {
           const dwgDiag = await validateDwgFile(file);

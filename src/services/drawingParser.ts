@@ -4,7 +4,14 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import DxfParser from 'dxf-parser';
 import { DeviceDetection } from '../types';
-import { extractVectorSymbols, inspectPageLinework, PageLinework, VectorSymbol } from '../utils/vectorPdf';
+import {
+  extractVectorSymbols,
+  inspectPageLinework,
+  PageLinework,
+  VectorSymbol,
+  vectorSymbolsToDetections,
+} from '../utils/vectorPdf';
+import { dxfSymbols } from '../utils/dxfGeometry';
 
 if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -230,6 +237,18 @@ export function matchDxfDevice(raw: string): DxfDeviceHit | null {
     };
   }
 
+  // Real CAD sheets name the switching layer after the device: I-LITE-SWCH, LIGHT-SWITCH,
+  // LITE_SWITCH. The gang is not in the layer name, so the count comes from the geometry.
+  if (/SWCH|LITE[_ -]*SWITCH|LIGHT[_ -]*SWITCH/.test(value)) {
+    return {
+      category: 'light_switch',
+      gangCount: null,
+      subType: 'Light Switch (gang read from the symbol)',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+
   // A bare SWITCH / SW layer or block with no gang number: keep it, gang unknown, needs review.
   if (/^SWITCH(ES)?$|^SW$|^SWITCHES$/.test(value)) {
     return {
@@ -326,6 +345,23 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
   const spanX = Math.max(maxX - minX, 1);
   const spanY = Math.max(maxY - minY, 1);
 
+  // A drawing that names its device layers says where the devices are, exactly. Text labels are
+  // then a second, weaker signal - and on a CAD sheet the legend is full of sentences like
+  // "SINGLE SOCKET OUTLET (10A - 250V)" that would each become a device. So text is only read
+  // when the drawing gives no device layers at all.
+  const hasDeviceLayers = layers.some(layerName => matchDxfDevice(layerName) !== null);
+
+  // The switches themselves, read from the drawing's geometry with the same comb rule the PDF
+  // linework uses: one comb is one switch, the ticks on it are its gangs.
+  const dxfSwitchSymbols = dxfSymbols(entities, { minX, maxX, minY, maxY });
+  const symbolDetections: Partial<DeviceDetection>[] = vectorSymbolsToDetections(dxfSwitchSymbols, {
+    projectId: 'dxf',
+    drawingId: 'dxf',
+    pageNumber: 1,
+    idPrefix: 'det-dxf-sym',
+  });
+
+
   // Render the vector geometry so the drawing can be seen and clicked on.
   const canvas = document.createElement('canvas');
   const width = 1600;
@@ -404,10 +440,14 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
 
       // A block insert or a text label names the device directly; a device-named layer is a
       // weaker hint. Layer-only hits get clustered so one symbol cannot count many times.
-      const nameHit = matchDxfDevice(ent.name || ent.text || '');
+      const isText = ent.type === 'TEXT' || ent.type === 'MTEXT';
+      const nameHit = isText && hasDeviceLayers ? null : matchDxfDevice(ent.name || ent.text || '');
       const layerHit = matchDxfDevice(layer);
       const hit = nameHit || layerHit;
       if (!hit) continue;
+      // The geometry already counted these switches, each with its own gang. Counting the layer
+      // again would double every one of them.
+      if (hit.category === 'light_switch' && symbolDetections.length > 0) continue;
 
       const strength = ent.type === 'INSERT' ? 3 : nameHit ? 2 : 1;
 
@@ -445,7 +485,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
     }
   }
 
-  const extractedDetections: Partial<DeviceDetection>[] = clusters
+  const layerDetections: Partial<DeviceDetection>[] = clusters
     .slice(0, 500)
     .map(cluster => ({
       category: cluster.best.category,
@@ -463,6 +503,10 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
         `"${cluster.best.matchedOn}" (layer ${cluster.best.layer}). No API call.`,
     }));
 
+  const extractedDetections: Partial<DeviceDetection>[] = [...symbolDetections, ...layerDetections];
+  const switchCount = symbolDetections.length;
+  const gangTotal = symbolDetections.reduce((sum, d) => sum + (d.gangCount ?? 0), 0);
+
   return {
     pageCount: 1,
     pages: [
@@ -477,8 +521,11 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
     layers,
     coordinateAspect: spanY / spanX,
     notes:
-      `Parsed DXF vector geometry offline (${entities.length} entities, ${layers.length} layers, ` +
-      `${extractedDetections.length} device symbol(s)).`,
+      `Parsed DXF vector geometry offline (${entities.length} entities, ${layers.length} layers). ` +
+      (switchCount > 0
+        ? `Read ${switchCount} switch symbol(s) from the linework: ${gangTotal} gang(s) in total. `
+        : '') +
+      `${layerDetections.length} other device(s) read from layers and labels. No API call.`,
   };
 }
 

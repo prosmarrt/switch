@@ -28,6 +28,7 @@ import {
 import { Project, DeviceDetection, DeviceCategory, ZigbeeHub, DrawingFile, SwitchWay } from '../types';
 import { calculateZigbeeMeshStatus, gatewayDetectionsAsHubs } from '../utils/calculator';
 import { parsePdfFile, parseDxfFile, validateDwgFile } from '../services/drawingParser';
+import { vectorSymbolsToDetections } from '../utils/vectorPdf';
 import { ProSmartLogo } from './ProSmartLogo';
 import { formatDetectionSource } from '../utils/detectionMapper';
 import { ConfirmModal } from './ConfirmModal';
@@ -44,6 +45,7 @@ interface DrawingViewerProps {
   onUpdateProjectConfig: (config: Project['zigbeeConfig']) => void;
   onChangePage: (pageNumber: number) => void;
   onAddDrawing: (drawing: DrawingFile, extractedDetections?: Partial<DeviceDetection>[]) => void;
+  onAddDetections: (detections: DeviceDetection[]) => void;
   onRemoveDrawing: (drawingId: string) => void;
   onSelectDrawing: (drawingId: string) => void;
   activeDrawingId: string;
@@ -73,6 +75,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   onOpenSwitchCounter,
   onNewProject,
   onShowToast,
+  onAddDetections,
   onAddFloor,
   onSelectFloor,
   activeFloorId,
@@ -172,19 +175,47 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
 
       if (extension === 'pdf') {
         const pdfResult = await parsePdfFile(file);
+        const vectorPages = pdfResult.pages.filter(p => (p.vectorSymbols?.length ?? 0) > 0);
+        const sheetPage = vectorPages[0] || pdfResult.pages[0];
+        const symbolCount = vectorPages.reduce((a, p) => a + (p.vectorSymbols?.length ?? 0), 0);
+        const hasVector = symbolCount > 0 && pdfResult.pages[0]?.linework?.imageOnly !== true;
         const newDrawing: DrawingFile = {
           id: baseDrawingId,
           name: file.name,
           fileType: 'pdf',
           fileSize: file.size,
           pageCount: pdfResult.pageCount,
-          activePage: 1,
-          status: 'uploaded',
-          dataUrl: pdfResult.pages[0]?.dataUrl,
+          activePage: sheetPage?.pageNumber ?? 1,
+          status: hasVector ? 'analyzed' : 'uploaded',
+          dataUrl: sheetPage?.dataUrl,
+          imageWidth: sheetPage?.width,
+          imageHeight: sheetPage?.height,
           uploadedAt: Date.now(),
+          ...(hasVector
+            ? {
+                analysisPath: 'vector' as const,
+                analysisNote: `Read from the PDF linework: ${symbolCount} circle-with-ticks symbol(s), no API call. ${pdfResult.notes || ''}`.trim(),
+              }
+            : {}),
         };
         onAddDrawing(newDrawing);
         onSelectDrawing(newDrawing.id);
+        if (hasVector) {
+          const vectorDetections = vectorPages.flatMap(page =>
+            vectorSymbolsToDetections(page.vectorSymbols ?? [], {
+              projectId: project.id,
+              drawingId: baseDrawingId,
+              pageNumber: page.pageNumber,
+            })
+          ) as DeviceDetection[];
+          if (vectorDetections.length > 0) {
+            onAddDetections(vectorDetections);
+            onShowToast?.(
+              `Read ${vectorDetections.length} switch symbol(s) from the PDF linework, no API used.`,
+              'success'
+            );
+          }
+        }
       } else if (extension === 'dxf') {
         const dxfResult = await parseDxfFile(file);
         const newDrawing: DrawingFile = {
@@ -196,12 +227,49 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           activePage: 1,
           status: 'analyzed',
           dataUrl: dxfResult.pages[0]?.dataUrl,
+          imageWidth: dxfResult.pages[0]?.width,
+          imageHeight: dxfResult.pages[0]?.height,
+          coordinateAspect: dxfResult.coordinateAspect,
           layers: dxfResult.layers,
           activeLayers: dxfResult.layers,
           uploadedAt: Date.now(),
+          analysisPath: 'dxf',
+          analysisNote:
+            dxfResult.notes ||
+            `Read offline from the DXF geometry: ${dxfResult.layers?.length ?? 0} layer(s), no API call.`,
         };
         onAddDrawing(newDrawing, dxfResult.extractedDetections);
         onSelectDrawing(newDrawing.id);
+        // The symbols the DXF reader found have to reach the project, not just the drawing card:
+        // without this the viewer shows the plan and the counter still reads zero.
+        const fullDetections: DeviceDetection[] = (dxfResult.extractedDetections || []).map((d, idx) => ({
+          id: `det-dxf-${Date.now()}-${idx}`,
+          projectId: project.id,
+          drawingId: baseDrawingId,
+          pageNumber: 1,
+          category: d.category || 'light_switch',
+          gangCount: d.category === 'light_switch' ? (d.gangCount ?? null) : null,
+          subType: d.subType || 'Smart Switch',
+          room: d.room || 'Unknown Room',
+          x: d.x ?? 500,
+          y: d.y ?? 500,
+          status: 'approved',
+          source: 'cad_vector',
+          approximate: false,
+          isZigbeeRouter: true,
+          notes: d.notes,
+        }));
+        if (fullDetections.length > 0) {
+          onAddDetections(fullDetections);
+          const switches = fullDetections.filter(d => d.category === 'light_switch');
+          const gangs = switches.reduce((a, d) => a + (d.gangCount ?? 0), 0);
+          onShowToast?.(
+            switches.length > 0
+              ? `Read ${switches.length} switch symbol(s) and ${gangs} gang(s) from the DXF linework, no API used.`
+              : `Read ${fullDetections.length} device symbol(s) from the DXF geometry, no API used.`,
+            'success'
+          );
+        }
       } else if (extension === 'dwg') {
         const dwgDiag = await validateDwgFile(file);
         onShowToast?.(`AutoCAD DWG Upload: ${dwgDiag.recommendation}`, 'info');
