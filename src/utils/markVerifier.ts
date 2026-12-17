@@ -213,19 +213,47 @@ function fitCircleAt(image: InkImage, cx: number, cy: number): CircleFit | null 
   };
 }
 
-function bestCircleNear(image: InkImage, cx: number, cy: number): CircleFit | null {
-  // The model's point is already close; a small ring of offsets is enough, and it keeps the whole
-  // page checkable in well under a second.
-  const offsets: [number, number][] = [
-    [0, 0], [2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, 2], [2, -2], [-2, -2], [4, 0], [-4, 0], [0, 4], [0, -4],
-  ];
-  let best: CircleFit | null = null;
-  for (const [dx, dy] of offsets) {
-    const fit = fitCircleAt(image, cx + dx, cy + dy);
-    if (fit && (!best || fit.score > best.score)) best = fit;
-    if (best && best.score > 0.95) break;
+/**
+ * @param searchRadiusPx how far from the proposed point a glyph may sit. A model that names a grid
+ * cell puts the point at the cell centre, so the symbol can be half a cell away; a point that came
+ * with its own pixel estimate only needs a few pixels.
+ */
+function bestCircleNear(image: InkImage, cx: number, cy: number, searchRadiusPx = 4): CircleFit | null {
+  const found: CircleFit[] = [];
+  const consider = (x: number, y: number) => {
+    const fit = fitCircleAt(image, x, y);
+    if (fit) found.push(fit);
+  };
+  const bestOf = (): CircleFit | null =>
+    found.reduce<CircleFit | null>((best, fit) => (!best || fit.score > best.score ? fit : best), null);
+
+  if (searchRadiusPx <= 6) {
+    for (const [dx, dy] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, 2], [2, -2], [-2, -2], [4, 0], [-4, 0], [0, 4], [0, -4]]) {
+      consider(cx + dx, cy + dy);
+      const quick = bestOf();
+      if (quick && quick.score > 0.95) return quick;
+    }
+    return bestOf();
   }
-  return best;
+
+  // Coarse sweep of the whole cell, then a fine pass around the best coarse hit.
+  const coarse = Math.max(4, Math.round(searchRadiusPx / 3));
+  for (let dy = -searchRadiusPx; dy <= searchRadiusPx; dy += coarse) {
+    for (let dx = -searchRadiusPx; dx <= searchRadiusPx; dx += coarse) {
+      if (dx * dx + dy * dy > searchRadiusPx * searchRadiusPx) continue;
+      consider(cx + dx, cy + dy);
+    }
+  }
+  const coarseBest = bestOf();
+  if (!coarseBest) return null;
+  const anchorX = coarseBest.cx;
+  const anchorY = coarseBest.cy;
+  for (let dy = -coarse; dy <= coarse; dy += 2) {
+    for (let dx = -coarse; dx <= coarse; dx += 2) {
+      consider(anchorX + dx, anchorY + dy);
+    }
+  }
+  return bestOf();
 }
 
 /** How much ink sits just outside the circle, and in how many separate runs (a comb has few). */
@@ -255,13 +283,18 @@ function structureOutside(image: InkImage, fit: CircleFit): { coverage: number; 
 /**
  * @param xPct candidate position on the page, 0..1000 (the app's normalised space)
  */
-export function verifyCandidate(image: InkImage, xPct: number, yPct: number): VerificationResult {
+export function verifyCandidate(
+  image: InkImage,
+  xPct: number,
+  yPct: number,
+  searchRadiusPx = 4
+): VerificationResult {
   const cx = (xPct / 1000) * image.width;
   const cy = (yPct / 1000) * image.height;
   const toX = (px: number) => (px / image.width) * 1000;
   const toY = (px: number) => (px / image.height) * 1000;
 
-  const fit = bestCircleNear(image, cx, cy);
+  const fit = bestCircleNear(image, cx, cy, searchRadiusPx);
   if (!fit) {
     return {
       verdict: 'reject',

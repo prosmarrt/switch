@@ -642,6 +642,9 @@ export async function analyzeDrawing(
   let verifierNote = '';
   try {
     const ink = buildInkImage(img);
+    // A grid-cell answer places the point at the cell centre, so the glyph can be half a cell away.
+    const cellRadiusPx =
+      Math.hypot(ink.width / gridded.cols, ink.height / gridded.rows) / 2 + 4;
     const kept: typeof rawResult.detections = [];
     const borderline: typeof rawResult.detections = [];
     let discarded = 0;
@@ -652,7 +655,7 @@ export async function analyzeDrawing(
         kept.push(candidate);
         continue;
       }
-      const result = verifyCandidate(ink, (x / 100) * 1000, (y / 100) * 1000);
+      const result = verifyCandidate(ink, (x / 100) * 1000, (y / 100) * 1000, cellRadiusPx);
       if (result.verdict === 'reject') {
         discarded += 1;
         continue;
@@ -661,7 +664,8 @@ export async function analyzeDrawing(
         borderline.push({ ...candidate, needsReview: true } as any);
         continue;
       }
-      kept.push(candidate);
+      // The mark goes where the glyph actually is, not where the cell centre was.
+      kept.push({ ...candidate, xPercent: (result.x / 1000) * 100, yPercent: (result.y / 1000) * 100 } as any);
     }
     // Only a handful of borderline marks reach the user; the rest are simply not counted.
     verifiedDetections = [...kept, ...borderline.slice(0, 5)];

@@ -544,8 +544,8 @@ Return JSON ONLY matching the schema.`;
       );
 
       const drawingNotes = [
-        `Read by the AI as symbol positions on a ${cols}x${rows} grid, then counted from the marks: ` +
-          `${summary.switches} switch mark(s), ${summary.gangs} gang(s).`,
+        `The AI proposed ${marks.length} symbol position(s) on a ${cols}x${rows} grid; the browser ` +
+          `checks each one against the drawing before it counts.`,
         unreadable.length > 0 ? `Unreadable: ${unreadable.join('; ')}` : '',
       ]
         .filter(Boolean)
