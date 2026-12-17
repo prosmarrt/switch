@@ -30,7 +30,7 @@ function measureImage(dataUrl: string): Promise<{ width: number; height: number 
     image.src = dataUrl;
   });
 }
-import { analyzeDrawing, AnalysisOutcome } from '../utils/detectionMapper';
+import { analyzeDrawing, analyzeDrawingLocally, AnalysisOutcome } from '../utils/detectionMapper';
 import { geminiQueue, GeminiJobSnapshot, MIN_GAP_PRESETS } from '../services/geminiQueue';
 import { ConfirmModal } from './ConfirmModal';
 
@@ -338,15 +338,15 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
 
   /**
    * One entry point for both analysis paths.
-   * 'gemini' goes through the queue (one request at a time, retried on a quota error, then
-   * the local counter). 'local' never touches the network and is always labelled approximate.
+   * 'gemini' goes through the queue (one request at a time, retried across a busy minute).
+   * 'local' never touches the network and is always labelled approximate.
    */
-  const runAnalysis = async (drawing: DrawingFile) => {
+  const runAnalysis = async (drawing: DrawingFile, path: 'gemini' | 'local' = 'gemini') => {
     if (!drawing.dataUrl) {
       onShowToast?.('Drawing image data is missing. Please re-upload the drawing.', 'error');
       return;
     }
-    if (geminiQueue.hasJobFor(drawing.id)) {
+    if (path === 'gemini' && geminiQueue.hasJobFor(drawing.id)) {
       onShowToast?.(`${drawing.name} is already in the analysis queue.`, 'info');
       return;
     }
@@ -355,10 +355,15 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
     onUpdateDrawingStatus(drawing.id, 'analyzing', undefined);
     setAnalyzingDrawingId(drawing.id);
     setIsProcessing(true);
-    setProcessingStatus(`Reading ${drawing.name} with Gemini...`);
+    setProcessingStatus(
+      path === 'local' ? `Reading ${drawing.name} offline (approximate)...` : `Reading ${drawing.name} with Gemini...`
+    );
 
     try {
-      const result = await analyzeDrawing(project, drawing, activePage, { force: 'gemini' });
+      const result =
+        path === 'local'
+          ? await analyzeDrawingLocally(project, drawing, activePage)
+          : await analyzeDrawing(project, drawing, activePage, { force: 'gemini' });
 
       if (onReplaceDrawingDetections) {
         onReplaceDrawingDetections(drawing.id, activePage, result.detections);
@@ -454,7 +459,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                 : 'No other drawing is waiting. '}
               One Gemini request runs at a time, {Math.round(minGapMs / 1000)}s apart
               ({Math.max(1, Math.round(60000 / Math.max(minGapMs, 1)))} per minute).
-              If the quota runs out, the drawing falls back to the local counter instead of failing.
+              If Gemini stays busy through its retries, the card offers an offline read you can accept; nothing is counted without you choosing it.
             </p>
           </div>
         </div>
@@ -746,6 +751,19 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                               : 'Gemini analysis'}
                           </>
                         )}
+                      </button>
+                    )}
+
+                    {/* Gemini could not read it: offer the offline counter as an explicit choice */}
+                    {drawing.status === 'error' && drawing.fileType !== 'dxf' && (
+                      <button
+                        onClick={() => runAnalysis(drawing, 'local')}
+                        disabled={isBusy}
+                        className="flex items-center gap-1.5 px-3 py-1.5 text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50"
+                        title="Count the sheet in the browser with no AI. The result is labelled approximate and must be checked before it is quoted."
+                      >
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        Read offline instead
                       </button>
                     )}
 

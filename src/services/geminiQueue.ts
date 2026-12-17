@@ -51,12 +51,14 @@ export interface GeminiQueueSettings {
 /**
  * The free tier for gemini-4-hydrogen allows 5 requests per minute, so the default gap is 12 s
  * (60000 / 12000 = 5 per minute). Lower it in the UI if the project moves to a paid tier.
+ * A quota refusal is per minute, so the backoff waits 20 s, then 40 s, then 60 s: the queue rides
+ * out a busy minute instead of giving up inside it.
  */
 export const DEFAULT_QUEUE_SETTINGS: GeminiQueueSettings = {
   minGapMs: 12000,
-  maxAttempts: 3,
-  baseBackoffMs: 5000,
-  maxBackoffMs: 30000,
+  maxAttempts: 4,
+  baseBackoffMs: 20000,
+  maxBackoffMs: 60000,
 };
 
 export const MIN_GAP_PRESETS: { ms: number; label: string }[] = [
