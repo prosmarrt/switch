@@ -144,10 +144,10 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     ...placement.extraPositions,
   ]
     .filter(position => position.drawingId === activeDrawing?.id && position.pageNumber === activePage)
-    .filter(
-      position =>
-        !pageHubs.some(hub => Math.hypot((hub.x as number) - position.x, (hub.y as number) - position.y) < 25)
-    )
+    // A sheet that already carries a gateway does not need a suggested one: as soon as the user
+    // places (or drags) one, the dashed advice has to go, otherwise it sits at the old spot and
+    // reads as a second, different point.
+    .filter(() => pageHubs.length === 0)
     .map((position, index) => ({
       id: `hub-suggested-${position.drawingId}-${position.pageNumber}-${index}`,
       name: `GW ${pageHubs.length + index + 1} (suggested)`,
@@ -1132,14 +1132,19 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               }}
               className="absolute z-20 group cursor-grab active:cursor-grabbing"
               onPointerDown={event => {
-                // Drag the gateway itself: the point is what the coverage is computed from, so the
-                // numbers move with the finger instead of waiting for a new recommendation.
+                // A press is a selection, a press that moves is a drag. preventDefault is deliberately
+                // not called: Safari on macOS then never sends the click, which is why Remove looked
+                // dead on a Mac. Selection is decided on pointerup instead, by whether the point moved.
                 event.stopPropagation();
-                event.preventDefault();
                 const marker = event.currentTarget as HTMLElement;
                 const canvas = (marker.closest('[data-drawing-canvas]') || marker.parentElement) as HTMLElement | null;
                 if (!canvas) return;
+                const startX = event.clientX;
+                const startY = event.clientY;
+                let dragged = false;
                 const move = (pointerEvent: PointerEvent) => {
+                  if (!dragged && Math.hypot(pointerEvent.clientX - startX, pointerEvent.clientY - startY) < 4) return;
+                  dragged = true;
                   const rect = canvas.getBoundingClientRect();
                   const normX = Math.max(1, Math.min(999, Math.round(((pointerEvent.clientX - rect.left) / rect.width) * 1000)));
                   const normY = Math.max(1, Math.min(999, Math.round(((pointerEvent.clientY - rect.top) / rect.height) * 1000)));
@@ -1149,6 +1154,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                   window.removeEventListener('pointermove', move);
                   window.removeEventListener('pointerup', stop);
                   window.removeEventListener('pointercancel', stop);
+                  if (!dragged) setSelectedHubId(hub.id);
                 };
                 window.addEventListener('pointermove', move);
                 window.addEventListener('pointerup', stop);
@@ -1187,7 +1193,14 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                   <button
                     onClick={event => {
                       event.stopPropagation();
-                      onDeleteHub(hub.id);
+                      // A gateway that is a symbol on the drawing is a device, not a placed hub:
+                      // filtering the hub list by its id would find nothing and Remove would look
+                      // dead. It deletes the symbol instead.
+                      if (hub.id.startsWith('hub-from-plan-')) {
+                        onDeleteDevice(hub.id.replace('hub-from-plan-', ''));
+                      } else {
+                        onDeleteHub(hub.id);
+                      }
                       setSelectedHubId(null);
                     }}
                     className="px-2 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 font-medium rounded text-[10px] flex items-center gap-1"
