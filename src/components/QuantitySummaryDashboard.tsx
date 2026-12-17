@@ -516,12 +516,12 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
               </h2>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Equipment procurement list specified for {SMART_PROTOCOLS[activeProtocol].name} with {SWITCH_HARDWARE_TYPES[activeHardware].name}.
+              Equipment procurement list specified for {activeHardware === 'knx_panel' ? 'the KNX Bus' : SMART_PROTOCOLS[activeProtocol].name} with {SWITCH_HARDWARE_TYPES[activeHardware].name}.
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs font-mono">
             <span className="px-2.5 py-1 rounded-lg bg-sky-950 text-sky-300 border border-sky-800 uppercase font-bold">
-              {activeProtocol}
+              {activeHardware === 'knx_panel' ? 'KNX' : activeProtocol}
             </span>
             <span className="px-2.5 py-1 rounded-lg bg-indigo-950 text-indigo-300 border border-indigo-800 font-bold">
               {SWITCH_HARDWARE_TYPES[activeHardware].shortName}

@@ -208,6 +208,15 @@ export function getProductSkuDetails(
   }
 
   // Network infrastructure
+  if (hardwareType === 'knx_panel') {
+    // A KNX project has a bus panel with an IP interface, not a Zigbee gateway.
+    return {
+      sku: 'PS-KNX-IP1',
+      title: 'ProSmart KNX Bus Panel & IP Interface (DIN Rail)',
+      techStandard: 'KNX TP / IP Interface / 640 mA Bus Power Supply',
+      unit: 'PCS',
+    };
+  }
   if (protocol === 'zigbee') {
     return {
       sku: 'PS-GW-ZB3',
