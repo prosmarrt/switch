@@ -623,7 +623,11 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                     </span>
                     <span>{row.floorName}</span>
                   </td>
-                  <td className="py-3 px-2 text-slate-400">{row.drawingCount} dwg</td>
+                  <td className="py-3 px-2 text-slate-300 text-[11px] leading-tight">
+                    {row.drawingNames && row.drawingNames.length > 0
+                      ? row.drawingNames.join(', ')
+                      : 'no drawing assigned'}
+                  </td>
                   <td className="py-3 px-2 text-slate-300">{row.oneGang || '—'}</td>
                   <td className="py-3 px-2 text-slate-300">{row.twoGang || '—'}</td>
                   <td className="py-3 px-2 text-slate-300">{row.threeGang || '—'}</td>
@@ -643,7 +647,7 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   BUILDING GRAND TOTAL
                 </td>
                 <td className="py-3 px-2 text-slate-400">
-                  {floorRows.reduce((a, r) => a + r.drawingCount, 0)} dwg
+                  {floorRows.reduce((a, r) => a + (r.drawingNames?.length ?? r.drawingCount), 0)} drawing(s)
                 </td>
                 <td className="py-3 px-2 text-slate-300">
                   {floorRows.reduce((a, r) => a + r.oneGang, 0)}
