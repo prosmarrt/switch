@@ -27,7 +27,13 @@ export function duplicateDrawingIds(drawings: DrawingFile[] = []): Set<string> {
   return duplicates;
 }
 
-/** The devices of the project with every repeated upload of a sheet removed. */
+/**
+ * The devices of the project with every repeated upload of a sheet removed.
+ *
+ * When a sheet was uploaded more than once, the copy that carries the marks is the one kept: a
+ * second upload of the same file starts with no devices, so keeping the first copy blindly would
+ * throw away the work already done on the sheet.
+ */
 export function withoutDuplicateSheets(
   detections: DeviceDetection[],
   drawings: DrawingFile[] = []
@@ -35,5 +41,27 @@ export function withoutDuplicateSheets(
   if (drawings.length === 0) return detections;
   const duplicates = duplicateDrawingIds(drawings);
   if (duplicates.size === 0) return detections;
-  return detections.filter(detection => !detection.drawingId || !duplicates.has(detection.drawingId));
+
+  const marksByDrawing = new Map<string, number>();
+  for (const detection of detections) {
+    if (!detection.drawingId) continue;
+    marksByDrawing.set(detection.drawingId, (marksByDrawing.get(detection.drawingId) || 0) + 1);
+  }
+
+  // The copy kept for each sheet: the one with the most marks, the earliest upload on a tie.
+  const keptBySheet = new Map<string, string>();
+  for (const drawing of drawings) {
+    const key = sheetKey(drawing);
+    const current = keptBySheet.get(key);
+    if (!current) {
+      keptBySheet.set(key, drawing.id);
+      continue;
+    }
+    if ((marksByDrawing.get(drawing.id) || 0) > (marksByDrawing.get(current) || 0)) {
+      keptBySheet.set(key, drawing.id);
+    }
+  }
+
+  const keptIds = new Set(keptBySheet.values());
+  return detections.filter(detection => !detection.drawingId || keptIds.has(detection.drawingId));
 }
