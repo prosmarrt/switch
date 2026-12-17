@@ -390,7 +390,8 @@ function smallRoomSpanMetres(
 ): number {
   if (walls.length === 0) return Infinity;
   const rays = 16;
-  let largestNearest = 0;
+  const hits: number[] = [];
+  let escapes = 0;
   for (let i = 0; i < rays; i++) {
     const angle = (i * 2 * Math.PI) / rays;
     const dirX = Math.cos(angle);
@@ -412,10 +413,18 @@ function smallRoomSpanMetres(
       if (u < 0 || u > 1) continue;
       if (t < nearest) nearest = t;
     }
-    if (!Number.isFinite(nearest)) return Infinity;
-    if (nearest > largestNearest) largestNearest = nearest;
+    if (Number.isFinite(nearest)) hits.push(nearest);
+    else {
+      // A ray that runs out of the sheet is a doorway or an open side: it counts as open space,
+      // not as a wall. Rooms close with doors, so a few escapes are normal and the span still
+      // reads as a small cell; many escapes mean the point is in the open.
+      escapes += 1;
+      hits.push(capMetres);
+    }
   }
-  return largestNearest;
+  if (escapes > 6) return Infinity;
+  hits.sort((a, b) => a - b);
+  return hits[Math.floor(hits.length * 0.75)];
 }
 
 function candidatePositions(devices: DeviceDetection[], radiusMeters: number, metersPerUnit: number): Point[] {

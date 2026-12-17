@@ -369,7 +369,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
   const wallSegments = wallSegmentsFromEntities(
     entities,
     { minX, maxX, minY, maxY },
-    { minLengthFraction: 0.02, maxSegments: 600 }
+    { minLengthFraction: 0.02, maxSegments: 4000 }
   );
 
   // Room names, so the placement advice can keep a gateway out of a bathroom or a kitchen.

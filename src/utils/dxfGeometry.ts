@@ -149,13 +149,13 @@ export function wallSegmentsFromEntities(
   const fy = (y: number) => ((box.maxY - y) / spanY) * 1000;
 
   const walls: { a: [number, number]; b: [number, number]; len: number }[] = [];
-  const push = (p: Pt, q: Pt) => {
+  const push = (p: Pt, q: Pt, floor = minLength) => {
     if (!Number.isFinite(p.x) || !Number.isFinite(q.x)) return;
     if (Math.abs(p.x) > 1e6 || Math.abs(q.x) > 1e6) return;
     const a: [number, number] = [fx(p.x), fy(p.y)];
     const b: [number, number] = [fx(q.x), fy(q.y)];
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (len >= minLength) walls.push({ a, b, len });
+    if (len >= floor) walls.push({ a, b, len });
   };
 
   for (const ent of entities) {
@@ -168,7 +168,23 @@ export function wallSegmentsFromEntities(
     }
     if (type === 'LWPOLYLINE' || type === 'POLYLINE') {
       const pts = vertexList(ent);
-      for (let i = 1; i < pts.length; i++) push(pts[i - 1], pts[i]);
+      // A room outline is usually one polyline whose vertices are only a few units apart. Judging
+      // each edge on its own threw those away and left the plan without the walls of small rooms,
+      // so the polyline is judged by its whole length and then every edge of it is kept.
+      const edges: [Pt, Pt][] = [];
+      for (let i = 1; i < pts.length; i++) edges.push([pts[i - 1], pts[i]]);
+      if (ent.closed && pts.length > 2) edges.push([pts[pts.length - 1], pts[0]]);
+      let total = 0;
+      for (const [p, q] of edges) {
+        const a = { x: fx(p.x), y: fy(p.y) };
+        const b = { x: fx(q.x), y: fy(q.y) };
+        total += Math.hypot(b.x - a.x, b.y - a.y);
+      }
+      if (total >= minLength) {
+        for (const [p, q] of edges) push(p, q, minLength * 0.2);
+      } else {
+        for (const [p, q] of edges) push(p, q);
+      }
     }
   }
 
