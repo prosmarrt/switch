@@ -166,11 +166,16 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
         if (extension === 'pdf') {
           const pdfResult = await parsePdfFile(file);
           const firstPage = pdfResult.pages[0];
-          const firstPageSymbols = firstPage?.vectorSymbols ?? [];
+          // Every page is parsed, so read the linework of all of them: in a seven-page set the
+          // switching sheet is not page one, and the upload should not need the page picked by hand.
+          const vectorPages = pdfResult.pages.filter(p => (p.vectorSymbols?.length ?? 0) > 0);
+          const vectorPageNumbers = vectorPages.map(p => p.pageNumber);
+          const symbolCount = vectorPages.reduce((a, p) => a + (p.vectorSymbols?.length ?? 0), 0);
+          const sheetPage = vectorPages[0];
           // A picture wrapped in a PDF is not a CAD export: no linework to read, and the page has
           // to go through the image path instead of claiming an exact offline vector read.
           const bitmapPdf = firstPage?.linework?.imageOnly === true;
-          const hasVector = !bitmapPdf && firstPageSymbols.length > 0;
+          const hasVector = !bitmapPdf && symbolCount > 0;
           if (bitmapPdf) {
             setBitmapPdfNotice(
               'الملف ده PDF، بس اللي جواه صورة (سكان أو سكرين شوت)، مش خطوط CAD متجهة: ' +
@@ -185,28 +190,30 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             fileType: 'pdf',
             fileSize: file.size,
             pageCount: pdfResult.pageCount,
-            activePage: 1,
+            activePage: sheetPage?.pageNumber ?? 1,
             status: hasVector ? 'analyzed' : 'uploaded',
-            dataUrl: pdfResult.pages[0]?.dataUrl,
-            imageWidth: pdfResult.pages[0]?.width,
-            imageHeight: pdfResult.pages[0]?.height,
+            dataUrl: sheetPage?.dataUrl ?? pdfResult.pages[0]?.dataUrl,
+            imageWidth: sheetPage?.width ?? pdfResult.pages[0]?.width,
+            imageHeight: sheetPage?.height ?? pdfResult.pages[0]?.height,
             uploadedAt: Date.now(),
             ...(hasVector
               ? {
                   analysisPath: 'vector' as const,
                   analysisNote:
-                    `Read from the PDF linework: ${firstPageSymbols.length} circle-with-ticks symbol(s), ` +
-                    `no API call. ${pdfResult.notes || ''}`.trim(),
+                    `Read from the PDF linework: ${symbolCount} circle-with-ticks symbol(s) on page(s) ` +
+                    `${vectorPageNumbers.join(', ')}, no API call. ${pdfResult.notes || ''}`.trim(),
                 }
               : {}),
           };
           onAddDrawing(newDrawing);
           if (hasVector) {
-            const vectorDetections = vectorSymbolsToDetections(firstPageSymbols, {
-              projectId: project.id,
-              drawingId: baseDrawingId,
-              pageNumber: 1,
-            }) as DeviceDetection[];
+            const vectorDetections = vectorPages.flatMap(page =>
+              vectorSymbolsToDetections(page.vectorSymbols ?? [], {
+                projectId: project.id,
+                drawingId: baseDrawingId,
+                pageNumber: page.pageNumber,
+              })
+            ) as DeviceDetection[];
             if (vectorDetections.length > 0) {
               onAddDetections(vectorDetections);
               onShowToast?.(
