@@ -114,7 +114,9 @@ export function getProductSkuDetails(
   protocol: SmartProtocol,
   hardwareType: SwitchHardwareType,
   category: string,
-  gangCount: number
+  gangCount: number,
+  /** Only the coordinator uses this: a wired uplink or the gateway's own wireless one. */
+  hubConnection: 'wired' | 'wireless' = 'wired'
 ): {
   sku: string;
   title: string;
@@ -260,33 +262,61 @@ export function getProductSkuDetails(
       unit: 'PCS',
     };
   }
+  const wireless = hubConnection === 'wireless';
   if (protocol === 'zigbee') {
-    return {
-      sku: 'PS-GW-ZB3',
-      title: 'ProSmart Zigbee 3.0 Multi-Floor Ethernet Gateway',
-      techStandard: 'Zigbee 3.0 / RJ45 Ethernet PoE / DIN Rail & Wall Mount',
-      unit: 'PCS',
-    };
+    return wireless
+      ? {
+          sku: 'PS-GW-ZB3W',
+          title: 'ProSmart Zigbee 3.0 Wireless Gateway (Wi-Fi Uplink)',
+          techStandard: 'Zigbee 3.0 / 2.4 GHz Wi-Fi Uplink / USB-C Powered',
+          unit: 'PCS',
+        }
+      : {
+          sku: 'PS-GW-ZB3',
+          title: 'ProSmart Zigbee 3.0 Multi-Floor Ethernet Gateway',
+          techStandard: 'Zigbee 3.0 / RJ45 Ethernet PoE / DIN Rail & Wall Mount',
+          unit: 'PCS',
+        };
   } else if (protocol === 'thread') {
-    return {
-      sku: 'PS-BR-TH1',
-      title: 'ProSmart Thread Border Router (IPv6 Mesh Coordinator)',
-      techStandard: 'Thread 1.3 / Matter over Thread / Ethernet Backhaul',
-      unit: 'PCS',
-    };
+    return wireless
+      ? {
+          sku: 'PS-BR-TH1W',
+          title: 'ProSmart Thread Border Router (Wi-Fi Uplink)',
+          techStandard: 'Thread 1.3 / Matter over Thread / 2.4 GHz Wi-Fi Uplink',
+          unit: 'PCS',
+        }
+      : {
+          sku: 'PS-BR-TH1',
+          title: 'ProSmart Thread Border Router (IPv6 Mesh Coordinator)',
+          techStandard: 'Thread 1.3 / Matter over Thread / Ethernet Backhaul',
+          unit: 'PCS',
+        };
   } else if (protocol === 'matter') {
-    return {
-      sku: 'PS-MTR-GW',
-      title: 'ProSmart Matter Multi-Protocol Bridge & Commissioning Hub',
-      techStandard: 'Matter Standard / Local Controller / Apple & Google Certified',
-      unit: 'PCS',
-    };
-  } else {
-    return {
-      sku: 'PS-WIFI-AP6',
-      title: 'ProSmart High-Density Wi-Fi 6 Access Point (Smart Home Optimized)',
-      techStandard: 'Wi-Fi 6 AX3000 / Dual-Band 2.4GHz & 5GHz / PoE Powered',
-      unit: 'PCS',
-    };
+    return wireless
+      ? {
+          sku: 'PS-MTR-GWW',
+          title: 'ProSmart Matter Bridge & Commissioning Hub (Wi-Fi Uplink)',
+          techStandard: 'Matter Standard / Local Controller / 2.4 GHz Wi-Fi Uplink',
+          unit: 'PCS',
+        }
+      : {
+          sku: 'PS-MTR-GW',
+          title: 'ProSmart Matter Multi-Protocol Bridge & Commissioning Hub',
+          techStandard: 'Matter Standard / Local Controller / Apple & Google Certified',
+          unit: 'PCS',
+        };
   }
+  return wireless
+    ? {
+        sku: 'PS-WIFI-AP6W',
+        title: 'ProSmart Wi-Fi 6 Mesh Node (Wireless Uplink)',
+        techStandard: 'Wi-Fi 6 AX3000 / Dual-Band / Wireless Backhaul',
+        unit: 'PCS',
+      }
+    : {
+        sku: 'PS-WIFI-AP6',
+        title: 'ProSmart High-Density Wi-Fi 6 Access Point (Smart Home Optimized)',
+        techStandard: 'Wi-Fi 6 AX3000 / Dual-Band 2.4GHz & 5GHz / PoE Powered',
+        unit: 'PCS',
+      };
 }

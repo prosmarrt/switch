@@ -20,7 +20,7 @@ import {
 import { Project, ZigbeeHub, WallAttenuationType, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateZigbeeMeshStatus } from '../utils/calculator';
 import { buildPlacementRecommendation } from '../utils/placementAdvisor';
-import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES } from '../services/smartHardwareConfig';
+import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
 
 interface ZigbeePlannerPanelProps {
   project: Project;
@@ -309,7 +309,9 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             </div>
             <span className="text-[11px] font-mono text-slate-400">
               {status.meshStats.directToHub} to the gateway · {status.meshStats.viaSwitch} through a switch ·{' '}
-              {status.meshStats.viaRepeater} through a repeater · {status.meshStats.depth} hop(s) deep
+              {status.meshStats.viaRepeater} through a repeater · {status.meshStats.depth} hop(s) deep ·{' '}
+              {zigbeeConfig.hubs.filter(h => (h.connection || 'wired') === 'wired').length} wired /{' '}
+              {zigbeeConfig.hubs.filter(h => (h.connection || 'wired') === 'wireless').length} wireless
             </span>
           </div>
 
@@ -727,6 +729,7 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
                   y: 450,
                   model: 'ProSmart Zigbee 3.0 Ethernet Gateway',
                   maxChildNodes: 128,
+                  connection: 'wired',
                   ipOrLocationNotes: 'Placed via Mesh Planner',
                 };
                 onAddHub(newHub);
@@ -753,13 +756,52 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-xs text-white">{hub.name}</span>
                       <span className="text-[10px] px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 font-medium">
-                        {hub.model}
+                        {getProductSkuDetails(
+                          activeProtoTab,
+                          activeHardware,
+                          'gateway',
+                          0,
+                          hub.connection || 'wired'
+                        ).title}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400">{hub.ipOrLocationNotes || 'No notes specified'}</p>
                     <p className="text-[10px] font-mono text-slate-500">
                       Coordinates: X={hub.x}, Y={hub.y} · Page {hub.pageNumber}
                     </p>
+                    {/* How this coordinator reaches the network. It is a part he buys, so it is
+                        printed on the BOM and the report, not only kept here. */}
+                    <div className="flex items-center gap-1.5 pt-1">
+                      <span className="text-[10px] uppercase tracking-wider text-slate-500">Uplink</span>
+                      {(['wired', 'wireless'] as const).map(kind => {
+                        const active = (hub.connection || 'wired') === kind;
+                        return (
+                          <button
+                            key={kind}
+                            onClick={() =>
+                              onUpdateConfig({
+                                ...zigbeeConfig,
+                                hubs: zigbeeConfig.hubs.map(existing =>
+                                  existing.id === hub.id ? { ...existing, connection: kind } : existing
+                                ),
+                              })
+                            }
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                              active
+                                ? kind === 'wired'
+                                  ? 'bg-sky-600/20 border-sky-500 text-sky-300'
+                                  : 'bg-amber-600/20 border-amber-500 text-amber-300'
+                                : 'bg-slate-900/60 border-slate-700 text-slate-500 hover:text-slate-300'
+                            }`}
+                          >
+                            {kind === 'wired' ? 'Wired' : 'Wireless'}
+                          </button>
+                        );
+                      })}
+                      <span className="text-[10px] text-slate-500">
+                        {(hub.connection || 'wired') === 'wired' ? 'Ethernet / PoE' : 'its own Wi-Fi uplink'}
+                      </span>
+                    </div>
                   </div>
 
                   <button

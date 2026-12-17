@@ -72,6 +72,9 @@ export interface InstallationPlan {
     actuatorChannels: number;
     accessPoints: number;
     gateways: number;
+    /** The coordinators that get bought (gateways, or access points on Wi-Fi), split by uplink. */
+    coordinatorsWired: number;
+    coordinatorsWireless: number;
     repeaters: number;
     busCableMeters: number;
     busPowerSupplies: number;
@@ -347,6 +350,19 @@ export function buildInstallationPlan(
       ? Math.max(1, new Set(rooms.map(r => r.floor)).size) // one bus line/IP interface per floor
       : Math.max(1, placement.hubsNeeded, hubPositions.length);
 
+  // How the coordinators reach the network. The hubs he placed carry the property; units the
+  // coverage maths adds on top take the kind most of his already are, so a wireless-only plan
+  // never grows a wired gateway in the BOM. With nothing placed, everything is wired, which is
+  // what a ProSmart gateway ships as.
+  const placedHubs = config.hubs || [];
+  const placedWired = placedHubs.filter(hub => (hub.connection || 'wired') === 'wired').length;
+  const placedWireless = placedHubs.length - placedWired;
+  const infraUnitsForSplit = architecture === 'wifi' ? accessPointCount : gatewayCount;
+  const extraCoordinators = Math.max(0, infraUnitsForSplit - placedHubs.length);
+  const extraWireless = placedWireless > placedWired ? extraCoordinators : 0;
+  const coordinatorsWireless = Math.min(infraUnitsForSplit, placedWireless + extraWireless);
+  const coordinatorsWired = Math.max(0, infraUnitsForSplit - coordinatorsWireless);
+
   const knxChannels = rooms.reduce((sum, room) => sum + room.actuatorChannels, 0);
   const keypads = rooms.reduce((sum, room) => sum + room.keypads, 0);
   // Bus power: a KNX line supplies about 64 bus devices; keys and actuators both draw on it.
@@ -459,20 +475,29 @@ export function buildInstallationPlan(
       });
     }
 
-    const hubSku = getProductSkuDetails(protocol, hardware, 'gateway', 0);
     const infraQty = architecture === 'wifi' ? accessPointCount : gatewayCount;
-    boq.push({
-      code: hubSku.sku,
-      description: hubSku.title,
-      qty: infraQty,
-      unit: 'PCS',
-      derivation:
-        architecture === 'wifi'
-          ? `${totalUnits} device(s); ${infraQty} access point(s) from the coverage maths ` +
-            `(capacity rule ${placement.devicesPerHub} device(s) per AP, best single point covers ${placement.recommendedCoveragePercent}%)`
-          : `${totalUnits} device(s); ${infraQty} needed by mesh capacity and coverage ` +
-            `(capacity rule ${placement.devicesPerHub}/unit, coverage ${placement.recommendedCoveragePercent}%)`,
-    });
+    // One line per uplink: a wired coordinator and a wireless one are different parts.
+    const infraLines: { connection: 'wired' | 'wireless'; qty: number }[] = [
+      { connection: 'wired', qty: coordinatorsWired },
+      { connection: 'wireless', qty: coordinatorsWireless },
+    ];
+    for (const line of infraLines) {
+      if (line.qty <= 0) continue;
+      const hubSku = getProductSkuDetails(protocol, hardware, 'gateway', 0, line.connection);
+      boq.push({
+        code: hubSku.sku,
+        description: hubSku.title,
+        qty: line.qty,
+        unit: 'PCS',
+        derivation:
+          (architecture === 'wifi'
+            ? `${totalUnits} device(s); ${infraQty} access point(s) from the coverage maths ` +
+              `(capacity rule ${placement.devicesPerHub} device(s) per AP, best single point covers ${placement.recommendedCoveragePercent}%)`
+            : `${totalUnits} device(s); ${infraQty} needed by mesh capacity and coverage ` +
+              `(capacity rule ${placement.devicesPerHub}/unit, coverage ${placement.recommendedCoveragePercent}%)`) +
+          ` · ${line.connection === 'wired' ? 'wired uplink' : 'wireless uplink'}`,
+      });
+    }
   }
 
   // A repeater is its own product with its own code, in every architecture: it extends the mesh
@@ -516,6 +541,8 @@ export function buildInstallationPlan(
       actuatorChannels: knxChannels,
       accessPoints: accessPointCount,
       gateways: gatewayCount,
+      coordinatorsWired,
+      coordinatorsWireless,
       repeaters: repeaterCount,
       busCableMeters,
       busPowerSupplies,

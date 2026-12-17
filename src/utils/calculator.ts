@@ -264,6 +264,8 @@ export function gatewayDetectionsAsHubs(detections: DeviceDetection[]): ZigbeeHu
       y: device.y as number,
       model: 'Gateway read from the drawing',
       maxChildNodes: 128,
+      // The symbol on the plan is the Ethernet gateway; a wireless uplink is set in the planner.
+      connection: 'wired',
       ipOrLocationNotes: 'Found on the plan, not placed by hand in the planner',
     }));
 }

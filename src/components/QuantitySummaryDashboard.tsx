@@ -555,15 +555,23 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                 ...(summary.repeaters.totalUnits > 0
                   ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'repeater', 0), qty: summary.repeaters.totalUnits }]
                   : []),
-                {
-                  ...getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 0),
-                  qty:
-                    activeHardware === 'knx_panel'
-                      ? installationPlan.totals.gateways
-                      : activeProtocol === 'wifi'
-                      ? installationPlan.totals.accessPoints
-                      : installationPlan.totals.gateways,
-                },
+                // A wired gateway and a wireless one are different parts: one row each.
+                ...(installationPlan.totals.coordinatorsWired > 0
+                  ? [
+                      {
+                        ...getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 0, 'wired'),
+                        qty: installationPlan.totals.coordinatorsWired,
+                      },
+                    ]
+                  : []),
+                ...(installationPlan.totals.coordinatorsWireless > 0
+                  ? [
+                      {
+                        ...getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 0, 'wireless'),
+                        qty: installationPlan.totals.coordinatorsWireless,
+                      },
+                    ]
+                  : []),
               ].map(item => (
                 <tr key={item.sku} className="hover:bg-slate-800/40">
                   <td className="py-3 px-4 font-bold text-sky-400">{item.sku}</td>

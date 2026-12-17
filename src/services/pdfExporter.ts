@@ -388,7 +388,6 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   const sku4G = getProductSkuDetails(activeProtocol, activeHardware, 'light_switch', 4);
   const skuSht = getProductSkuDetails(activeProtocol, activeHardware, 'shutter_switch', 1);
   const skuAc = getProductSkuDetails(activeProtocol, activeHardware, 'ac_control', 1);
-  const skuGw = getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 1);
 
   const bomRows: (string | number)[][] = [
     [sku1G.sku, sku1G.title, sku1G.techStandard, `${summary.lighting.oneGang.units}`, sku1G.unit],
@@ -404,14 +403,22 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     ],
     [skuSht.sku, skuSht.title, skuSht.techStandard, `${summary.shutters.totalUnits}`, skuSht.unit],
     [skuAc.sku, skuAc.title, skuAc.techStandard, `${summary.acControls.totalUnits}`, skuAc.unit],
-    [
-      skuGw.sku,
-      skuGw.title,
-      skuGw.techStandard,
-      `${Math.max(infraUnits, gatewaysFoundOnPlan)}`,
-      skuGw.unit,
-    ],
   ];
+
+  // A wired gateway and a wireless one are two different parts, so they get two lines. Units the
+  // coverage maths adds on top of what he placed follow the uplink he chose; a gateway read from
+  // the drawing is the wired Ethernet symbol.
+  const infraTotal = Math.max(infraUnits, gatewaysFoundOnPlan);
+  const wirelessUnits = Math.min(plan.totals.coordinatorsWireless, infraTotal);
+  const wiredUnits = Math.max(0, infraTotal - wirelessUnits);
+  for (const line of [
+    { connection: 'wired' as const, qty: wiredUnits },
+    { connection: 'wireless' as const, qty: wirelessUnits },
+  ]) {
+    if (line.qty <= 0) continue;
+    const sku = getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 1, line.connection);
+    bomRows.push([sku.sku, sku.title, sku.techStandard, `${line.qty}`, sku.unit]);
+  }
 
   // A repeater is a product of its own, so it gets its own line and its own code.
   if (summary.repeaters.totalUnits > 0) {
@@ -509,7 +516,8 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       ],
       [
         'Coordinators in Use',
-        `${coordinatorsInUse} (${zigbeeStatus.placedHubCount} placed by hand, ${gatewaysFoundOnPlan} from the drawing)`,
+        `${coordinatorsInUse} (${zigbeeStatus.placedHubCount} placed by hand, ${gatewaysFoundOnPlan} from the drawing) · ` +
+          `${plan.totals.coordinatorsWired} wired, ${plan.totals.coordinatorsWireless} wireless uplink`,
         coordinatorsInUse >= infraUnits
           ? 'Sufficient capacity'
           : 'Place additional gateway / AP on upper/lower floors',

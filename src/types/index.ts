@@ -153,6 +153,11 @@ export interface ZigbeeHub {
   y: number; // 0..1000 normalized coordinate
   model: string;
   maxChildNodes: number;
+  /**
+   * How the coordinator reaches the network: a cable, or its own wireless uplink. It changes the
+   * part he installs, so it is printed on the BOM and the report, not kept in the planner only.
+   */
+  connection?: 'wired' | 'wireless';
   ipOrLocationNotes?: string;
 }
 

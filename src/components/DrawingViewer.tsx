@@ -443,6 +443,45 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     return { covered: Math.min(covered, onPage.length), total: onPage.length };
   };
 
+  /**
+   * Dragging a mark on the plan. A press that moves moves the mark and every number that follows
+   * from it, live: the heat cloud, the mesh links, the coverage. A press that does not move is a
+   * selection. Pointer events, not HTML5 drag and drop, so it works under a finger on a tablet as
+   * well as a mouse, and the pan handler underneath is kept out of the gesture.
+   */
+  const beginMarkDrag = (
+    event: React.PointerEvent,
+    options: { onMove: (x: number, y: number) => void; onTap: () => void }
+  ) => {
+    event.stopPropagation();
+    const marker = event.currentTarget as HTMLElement;
+    const canvas = (marker.closest('[data-drawing-canvas]') || marker.parentElement) as HTMLElement | null;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let dragged = false;
+    const toPage = (clientX: number, clientY: number) => ({
+      x: Math.max(1, Math.min(999, Math.round(((clientX - rect.left) / rect.width) * 1000))),
+      y: Math.max(1, Math.min(999, Math.round(((clientY - rect.top) / rect.height) * 1000))),
+    });
+    const move = (pointerEvent: PointerEvent) => {
+      if (!dragged && Math.hypot(pointerEvent.clientX - startX, pointerEvent.clientY - startY) < 4) return;
+      dragged = true;
+      const page = toPage(pointerEvent.clientX, pointerEvent.clientY);
+      options.onMove(page.x, page.y);
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      if (!dragged) options.onTap();
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+
   // Handle clicking on canvas to place device, hub, or an unplaced marker
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -515,6 +554,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         y: Math.max(0, Math.min(normY, 1000)),
         model: 'ProSmart Zigbee 3.0 Ethernet Gateway',
         maxChildNodes: 128,
+        connection: 'wired',
         ipOrLocationNotes: 'Placed via Drawing Inspector',
       };
 
@@ -1153,6 +1193,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 touchAction: 'none',
               }}
               className="absolute z-20 group cursor-grab active:cursor-grabbing"
+              onMouseDown={event => event.stopPropagation()}
               onPointerDown={event => {
                 // A press is a selection, a press that moves is a drag. preventDefault is deliberately
                 // not called: Safari on macOS then never sends the click, which is why Remove looked
@@ -1182,7 +1223,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 window.addEventListener('pointerup', stop);
                 window.addEventListener('pointercancel', stop);
               }}
-              title="Drag to move this gateway; the coverage follows it"
+              title={`Drag to move this gateway; the coverage follows it. Uplink: ${
+                (hub.connection || 'wired') === 'wired' ? 'wired (Ethernet / PoE)' : 'wireless (its own Wi-Fi uplink)'
+              }`}
             >
               <div
                 className={`relative flex items-center justify-center w-8 h-8 rounded-lg bg-purple-600 border-2 shadow-lg text-white font-bold text-[10px] hover:scale-125 transition-transform ${
@@ -1190,6 +1233,14 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 }`}
               >
                 <Radio className="w-4 h-4 animate-pulse" />
+                {(hub.connection || 'wired') === 'wireless' && (
+                  <span
+                    className="absolute -top-1.5 -right-1.5 px-1 rounded bg-amber-400 text-[7px] font-black text-slate-900 border border-white"
+                    title="Wireless uplink"
+                  >
+                    WL
+                  </span>
+                )}
               </div>
 
               {(() => {
@@ -1280,6 +1331,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                       y: hub.y,
                       model: hub.model,
                       maxChildNodes: hub.maxChildNodes,
+                      connection: 'wired',
                       ipOrLocationNotes: 'Placed from the suggested position on the plan',
                     });
                   }}
@@ -1302,22 +1354,22 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               <div
                 key={device.id}
                 data-pin="true"
-                draggable
-                onDragStart={e => {
-                  e.stopPropagation();
-                  e.dataTransfer.setData('text/plain', device.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                  setDraggingUnplacedId(device.id);
-                }}
-                onDragEnd={() => setDraggingUnplacedId(null)}
-                onClick={e => {
-                  e.stopPropagation();
-                  onSelectDevice(device.id);
-                }}
+                onPointerDown={event =>
+                  beginMarkDrag(event, {
+                    onMove: (x, y) => {
+                      if (x === device.x && y === device.y) return;
+                      onUpdateDevice({ ...device, x, y, status: 'modified' });
+                    },
+                    onTap: () => onSelectDevice(device.id),
+                  })
+                }
+                onMouseDown={event => event.stopPropagation()}
+                onClick={event => event.stopPropagation()}
                 style={{
                   left: `${device.x / 10}%`,
                   top: `${device.y / 10}%`,
                   transform: 'translate(-50%, -50%)',
+                  touchAction: 'none',
                 }}
                 title={[
                   device.notes || `${device.subType}${strokeLabel ? ` (${strokeLabel})` : ''}`,
