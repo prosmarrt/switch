@@ -19,6 +19,15 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   const summary = calculateDeviceSummaries(project.detections);
   const roomRows = calculateRoomBreakdown(project.detections);
   const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig, project.drawings);
+  // The installation plan is the one place a gateway / access point / bus count comes from, so the
+  // summary table, the section further down and the screen all print the same number.
+  const plan = buildInstallationPlan(project.detections, {
+    protocol: activeProtocol,
+    hardware: activeHardware,
+    drawings: project.drawings,
+    config: project.zigbeeConfig,
+    floors: project.floors?.map(f => ({ id: f.id, name: f.name })),
+  });
 
   /**
    * How trustworthy a gang row is, taken from the review state of the devices behind it.
@@ -136,13 +145,9 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
 
   const infraUnits = project.detections.length === 0
     ? 0
-    : activeProtocol === 'wifi'
-    ? Math.max(1, Math.ceil(project.detections.length / 35))
-    : activeProtocol === 'thread'
-    ? Math.max(1, Math.ceil(project.detections.length / 50))
-    : activeProtocol === 'matter'
-    ? Math.max(1, Math.ceil(project.detections.length / 50))
-    : zigbeeStatus.recommendedHubs;
+    : plan.architecture === 'wifi'
+    ? plan.totals.accessPoints
+    : plan.totals.gateways;
 
   // A gateway read from the drawing is the coordinator: report what was found rather than
   // asking for one that is already on the plan.
@@ -496,13 +501,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   });
 
   // Section 6: Installation plan — what to install, per room, with the arithmetic shown
-  const plan = buildInstallationPlan(project.detections, {
-    protocol: activeProtocol,
-    hardware: activeHardware,
-    drawings: project.drawings,
-    config: project.zigbeeConfig,
-    floors: project.floors?.map(f => ({ id: f.id, name: f.name })),
-  });
+
 
   yPos = (doc as any).lastAutoTable.finalY + 10;
   if (yPos > pageHeight - 60) {

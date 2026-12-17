@@ -51,6 +51,14 @@ export const SmartArchitectureBar: React.FC<SmartArchitectureBarProps> = ({
           <Radio className="w-3.5 h-3.5 text-sky-400" />
           Protocol:
         </span>
+        {activeHardware === 'knx_panel' ? (
+          <span
+            className="px-2.5 py-1 text-xs font-semibold rounded-md bg-amber-600 text-white"
+            title="KNX is a wired bus: the keypads and the actuators share one bus cable, so there is no radio protocol to pick."
+          >
+            KNX Bus · wired
+          </span>
+        ) : (
         <div className="inline-flex rounded-lg p-0.5 bg-slate-950 border border-slate-800 shrink-0">
           {protocols.map(p => {
             const isSelected = activeProtocol === p.id;
@@ -78,6 +86,7 @@ export const SmartArchitectureBar: React.FC<SmartArchitectureBarProps> = ({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* Center: Group 2 - Switch Hardware Form Factor Segmented Control */}

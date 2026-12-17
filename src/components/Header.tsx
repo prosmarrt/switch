@@ -129,12 +129,20 @@ export const Header: React.FC<HeaderProps> = ({
               title="Click to choose Protocol (Wi-Fi, Zigbee, Matter, Thread) and Switch Hardware (Mini Switch, Touch/Push, KNX Panel)"
             >
               <div className="flex items-center gap-1">
-                {activeProtocol === 'wifi' && <Wifi className="w-3.5 h-3.5 text-blue-400" />}
-                {activeProtocol === 'zigbee' && <Radio className="w-3.5 h-3.5 text-purple-400" />}
-                {activeProtocol === 'matter' && <Sparkles className="w-3.5 h-3.5 text-amber-400" />}
-                {activeProtocol === 'thread' && <Cpu className="w-3.5 h-3.5 text-emerald-400" />}
+                {activeHardware === 'knx_panel' ? (
+                  <Sliders className="w-3.5 h-3.5 text-amber-400" />
+                ) : (
+                  <>
+                    {activeProtocol === 'wifi' && <Wifi className="w-3.5 h-3.5 text-blue-400" />}
+                    {activeProtocol === 'zigbee' && <Radio className="w-3.5 h-3.5 text-purple-400" />}
+                    {activeProtocol === 'matter' && <Sparkles className="w-3.5 h-3.5 text-amber-400" />}
+                    {activeProtocol === 'thread' && <Cpu className="w-3.5 h-3.5 text-emerald-400" />}
+                  </>
+                )}
                 <span className="text-white font-bold uppercase text-[11px] group-hover:text-sky-300">
-                  {SMART_PROTOCOLS[activeProtocol]?.shortName || activeProtocol}
+                  {activeHardware === 'knx_panel'
+                    ? 'KNX Bus'
+                    : SMART_PROTOCOLS[activeProtocol]?.shortName || activeProtocol}
                 </span>
               </div>
               <span className="text-slate-600">·</span>

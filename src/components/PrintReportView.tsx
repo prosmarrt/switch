@@ -1,6 +1,7 @@
 import React from 'react';
 import { Project, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
+import { buildInstallationPlan } from '../utils/installationPlan';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
 import { describeCountSource } from '../utils/countSource';
@@ -17,6 +18,21 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
   const summary = calculateDeviceSummaries(project.detections);
   const roomRows = calculateRoomBreakdown(project.detections);
   const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig, project.drawings);
+  // The installation plan is the single source for every infrastructure number in this report, so
+  // the gateway / access point / bus count is the same here as on screen.
+  const installationPlan = buildInstallationPlan(project.detections, {
+    protocol: activeProtocol,
+    hardware: activeHardware,
+    drawings: project.drawings,
+    config: project.zigbeeConfig,
+    floors: project.floors?.map(f => ({ id: f.id, name: f.name })),
+  });
+  const infraTitle =
+    installationPlan.architecture === 'knx_panel'
+      ? 'KNX Bus Infrastructure (keypads, actuators, power supply, cable)'
+      : installationPlan.architecture === 'wifi'
+      ? 'Wi-Fi Access Point Planner'
+      : `${SMART_PROTOCOLS[activeProtocol].shortName} Mesh & Gateway Planner`;
   const floorRows = calculateFloorBreakdown(
     project.floors,
     project.detections,
@@ -151,31 +167,43 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
         </div>
       </div>
 
-      {/* Section 3: Zigbee RF Mesh Coverage */}
+      {/* Section 3: infrastructure for the architecture he picked */}
       <div className="border border-slate-300 rounded p-3 text-xs mb-6 avoid-break bg-slate-50">
         <h3 className="font-bold text-slate-900 border-b border-slate-200 pb-1 mb-2">
-          4. Zigbee 3.0 RF Mesh & Gateway Planner
+          4. {infraTitle}
         </h3>
-        <div className="grid grid-cols-3 gap-2">
-          <p>
-            <strong>
-              {zigbeeStatus.detectedGatewayCount > 0 ? 'Gateways Found on the Plan:' : 'Recommended Hubs:'}
-            </strong>{' '}
-            {zigbeeStatus.detectedGatewayCount > 0
-              ? `${zigbeeStatus.detectedGatewayCount} Gateway(s)`
-              : `${zigbeeStatus.recommendedHubs} Gateway(s)`}
-          </p>
-          <p>
-            <strong>Coordinators in Use:</strong> {zigbeeStatus.coordinatorCount}
-            {zigbeeStatus.detectedGatewayCount > 0
-              ? ` (${zigbeeStatus.detectedGatewayCount} from the drawing)`
-              : ''}
-          </p>
-          <p><strong>RF Coverage:</strong> {zigbeeStatus.coveragePercentage}% in range</p>
-          <p><strong>Indoor Reach Radius:</strong> {project.zigbeeConfig.indoorRadiusMeters}m ({project.zigbeeConfig.wallType})</p>
-          <p><strong>Mesh Router Switches:</strong> {project.detections.filter(d => d.isZigbeeRouter).length} AC line repeaters</p>
-          <p><strong>Dead Zones:</strong> {zigbeeStatus.deadZoneCount} node(s)</p>
-        </div>
+        {installationPlan.architecture === 'knx_panel' ? (
+          <div className="grid grid-cols-3 gap-2">
+            <p><strong>Bus Panels:</strong> {installationPlan.totals.gateways} (one per floor)</p>
+            <p><strong>Keypads:</strong> {installationPlan.totals.keypads} (one per switch position)</p>
+            <p><strong>Actuator Channels:</strong> {installationPlan.totals.actuatorChannels}</p>
+            <p><strong>Bus Power Supplies:</strong> {installationPlan.totals.busPowerSupplies}</p>
+            <p><strong>Bus Cable:</strong> {installationPlan.totals.busCableMeters} m</p>
+            <p><strong>Switch Positions:</strong> {installationPlan.totals.units}</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2">
+            <p>
+              <strong>{installationPlan.architecture === 'wifi' ? 'Access Points:' : 'Gateways / Hubs:'}</strong>{' '}
+              {installationPlan.architecture === 'wifi'
+                ? installationPlan.totals.accessPoints
+                : installationPlan.totals.gateways}
+            </p>
+            <p>
+              <strong>Devices per {installationPlan.architecture === 'wifi' ? 'AP' : 'hub'}:</strong>{' '}
+              {installationPlan.placement.devicesPerHub}
+            </p>
+            <p><strong>RF Coverage:</strong> {zigbeeStatus.coveragePercentage}% in range</p>
+            <p><strong>Indoor Reach Radius:</strong> {project.zigbeeConfig.indoorRadiusMeters}m ({project.zigbeeConfig.wallType})</p>
+            <p>
+              <strong>{installationPlan.architecture === 'wifi' ? 'Wall loss factor:' : 'Mesh Router Switches:'}</strong>{' '}
+              {installationPlan.architecture === 'wifi'
+                ? installationPlan.placement.wallFactor
+                : project.detections.filter(d => d.isZigbeeRouter).length}
+            </p>
+            <p><strong>Dead Zones:</strong> {zigbeeStatus.deadZoneCount} node(s)</p>
+          </div>
+        )}
       </div>
 
       {/* Section 4: Multi-Story Building Floor Breakdown */}
@@ -270,6 +298,36 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
                 <td className="p-1.5">{r.acControls || '-'}</td>
                 <td className="p-1.5 font-bold">{r.totalDevices}</td>
                 <td className="p-1.5 font-bold">{r.totalLightingGangs}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Section 6: what to buy, with the derivation of every quantity */}
+      <div className="mb-6">
+        <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-2 border-b border-slate-300 pb-1">
+          6. Installation Plan & Bill of Quantities
+        </h2>
+        <p className="text-[11px] text-slate-600 mb-1">{installationPlan.notes[0]}</p>
+        <table className="w-full text-xs border border-slate-300 border-collapse">
+          <thead>
+            <tr className="bg-slate-100 border-b border-slate-300 font-bold text-center">
+              <th className="p-1.5 text-left">Code</th>
+              <th className="p-1.5 text-left">Description</th>
+              <th className="p-1.5">Qty</th>
+              <th className="p-1.5">Unit</th>
+              <th className="p-1.5 text-left">How the number was reached</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200">
+            {installationPlan.boq.map(line => (
+              <tr key={`${line.code}-${line.description}`}>
+                <td className="p-1.5 font-mono text-[10px]">{line.code}</td>
+                <td className="p-1.5">{line.description}</td>
+                <td className="p-1.5 text-center font-bold tabular-nums">{line.qty}</td>
+                <td className="p-1.5 text-center">{line.unit}</td>
+                <td className="p-1.5 text-[10px] text-slate-600">{line.derivation}</td>
               </tr>
             ))}
           </tbody>

@@ -223,8 +223,10 @@ export function buildInstallationPlan(
 
   for (const room of rooms) {
     if (architecture === 'knx_panel') {
-      // Keys, not modules: one keypad covers up to four gangs in that room.
-      room.keypads = Math.ceil(room.gangs / 4);
+      // A KNX keypad sits at the switch position itself: one keypad per switch drawn on the plan,
+      // with a key for each gang that position controls. The gangs are what the panel has to
+      // switch, so they become actuator channels, not extra keypads.
+      room.keypads = room.devices.filter(device => device.category === 'light_switch').length;
       room.actuatorChannels = room.gangs;
       room.modules = 0;
     } else {
@@ -239,8 +241,10 @@ export function buildInstallationPlan(
 
   const wallLabel = placement.assumptions.find(a => a.startsWith('Reach:')) || '';
   const wallType = (config.wallType || 'concrete_brick').replace(/_/g, ' ');
+  // A Wi-Fi project is served by access points, not gateways: the same point must not be drawn
+  // twice, once as GW 1 and once as AP 1.
   const hubPositions =
-    architecture === 'knx_panel'
+    architecture === 'knx_panel' || architecture === 'wifi'
       ? []
       : [
           ...(placement.bestPosition
@@ -317,31 +321,46 @@ export function buildInstallationPlan(
   const keypads = rooms.reduce((sum, room) => sum + room.keypads, 0);
   // Bus power: a KNX line supplies about 64 bus devices; keys and actuators both draw on it.
   const busDevices = keypads + Math.ceil(knxChannels / 8) + 1;
-  const busPowerSupplies = Math.max(1, Math.ceil(busDevices / 64));
-  // Cable: panel to each room, counted twice for the run there and back, plus 25% for routing.
-  const roomsPerFloor = rooms.length;
-  const averageRun = (config.drawingScaleWidthMeters || 25) * 0.6;
-  const busCableMeters = Math.round(roomsPerFloor * averageRun * 2 * 1.25);
+  const busPowerSupplies =
+    architecture === 'knx_panel' && totalUnits > 0 ? Math.max(1, Math.ceil(busDevices / 64)) : 0;
+  // Cable: the bus runs from the panel to every switch position, so it is measured per position,
+  // not per room: one average run out to a point, plus 25% for routing around corners.
+  const averageRun = (config.drawingScaleWidthMeters || 25) * 0.35;
+  const busCableMeters =
+    architecture === 'knx_panel' ? Math.round(totalUnits * averageRun * 1.25) : 0;
+
+  // Switch positions by gang count: on the bus each position is a keypad with that many keys.
+  const gangUnits = new Map<number, number>();
+  for (const device of devices) {
+    if (String(device.category) !== 'light_switch') continue;
+    const gang = device.gangCount ?? 0;
+    if (gang < 1 || gang > 4) continue;
+    gangUnits.set(gang, (gangUnits.get(gang) ?? 0) + 1);
+  }
 
   const boq: BoqLine[] = [];
   if (architecture === 'knx_panel') {
     const panels = Math.max(1, new Set(rooms.map(r => r.floor)).size);
     boq.push({
       code: 'PS-KNX-PANEL',
-      description: 'KNX-style panel enclosure with bus power supply and IP interface',
+      description: 'KNX panel enclosure with IP interface (bus power supply on its own line)',
       qty: panels,
       unit: 'PCS',
       derivation: `${panels} panel(s): one per floor (${[...new Set(rooms.map(r => r.floor))].join(', ')})`,
     });
-    boq.push({
-      code: 'PS-KNX-KEY4',
-      description: 'Bus keypad, 4 keys (one key per gang)',
-      qty: keypads,
-      unit: 'PCS',
-      derivation: `${totalGangs} gang(s) ÷ 4 keys per keypad, rounded up per room: ${rooms
-        .map(r => `${r.room} ${r.gangs}G→${r.keypads}`)
-        .join(', ')}`,
-    });
+    // One keypad per switch position, sized to the gangs that position controls.
+    for (const [gang, qty] of [...gangUnits.entries()].sort((a, b) => a[0] - b[0])) {
+      const keypad = getProductSkuDetails(protocol, hardware, 'light_switch', gang);
+      boq.push({
+        code: keypad.sku,
+        description: keypad.title,
+        qty,
+        unit: 'PCS',
+        derivation:
+          `${qty} switch position(s) of ${gang} gang(s): one keypad at each position, ` +
+          `${gang * 2} key(s) per keypad`,
+      });
+    }
     if (shutterCount > 0) {
       const shutterSku = getProductSkuDetails(protocol, hardware, 'shutter_switch', 0);
       boq.push({
@@ -375,7 +394,7 @@ export function buildInstallationPlan(
       description: 'KNX bus cable',
       qty: busCableMeters,
       unit: 'M',
-      derivation: `${roomsPerFloor} room run(s) × ${averageRun.toFixed(1)} m average × 2 (there and back) × 1.25 routing allowance`,
+      derivation: `${totalUnits} switch position(s) × ${averageRun.toFixed(1)} m average run from the panel × 1.25 routing allowance`,
     });
   } else {
     for (const room of rooms) {

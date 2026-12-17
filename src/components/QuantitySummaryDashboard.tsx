@@ -194,28 +194,25 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
 
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
           <span className="text-xs text-slate-400 block mb-1">
-            {activeProtocol === 'wifi' ? 'Wi-Fi 6 Access Points' :
+            {activeHardware === 'knx_panel' ? 'KNX Bus Panels' :
+             activeProtocol === 'wifi' ? 'Wi-Fi 6 Access Points' :
              activeProtocol === 'thread' ? 'Thread Border Routers' :
              activeProtocol === 'matter' ? 'Matter Gateways' :
              'Zigbee 3.0 Gateways'}
           </span>
           <span className="text-2xl font-bold font-mono text-white tabular-nums">
-            {zigbeeStatus.detectedGatewayCount > 0
-              ? zigbeeStatus.detectedGatewayCount
-              : filteredDetections.length === 0
+            {filteredDetections.length === 0
               ? 0
+              : activeHardware === 'knx_panel'
+              ? installationPlan.totals.gateways
               : activeProtocol === 'wifi'
-              ? Math.max(1, Math.ceil(filteredDetections.length / 35))
-              : activeProtocol === 'thread'
-              ? Math.max(1, Math.ceil(filteredDetections.length / 50))
-              : activeProtocol === 'matter'
-              ? Math.max(1, Math.ceil(filteredDetections.length / 50))
-              : zigbeeStatus.recommendedHubs}
+              ? installationPlan.totals.accessPoints
+              : installationPlan.totals.gateways}
           </span>
           <span className="text-[11px] text-purple-400 block mt-1 font-mono uppercase">
-            {summary.gateways.totalUnits > 0
-              ? `${summary.gateways.totalUnits} found on the plan · ${SMART_PROTOCOLS[activeProtocol].shortName}`
-              : `${SMART_PROTOCOLS[activeProtocol].shortName} Infra`}
+            {activeHardware === 'knx_panel'
+              ? `${installationPlan.totals.keypads} keypads · ${installationPlan.totals.actuatorChannels} channels · KNX bus`
+              : `${installationPlan.placement.devicesPerHub} device(s) per ${activeProtocol === 'wifi' ? 'AP' : 'hub'} · ${SMART_PROTOCOLS[activeProtocol].shortName}`}
           </span>
         </div>
       </div>

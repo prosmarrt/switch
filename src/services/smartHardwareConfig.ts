@@ -121,8 +121,19 @@ export function getProductSkuDetails(
   techStandard: string;
   unit: string;
 } {
-  const protoSuffix = protocol === 'zigbee' ? 'ZB' : protocol === 'thread' ? 'TH' : protocol === 'matter' ? 'MTR' : 'WF';
-  const protoLabel = SMART_PROTOCOLS[protocol].shortName;
+  // A KNX-style keypad is a bus device: the panel talks KNX on the wire, so the radio protocol
+  // is not part of its code or its label.
+  const protoSuffix =
+    hardwareType === 'knx_panel'
+      ? 'KNX'
+      : protocol === 'zigbee'
+      ? 'ZB'
+      : protocol === 'thread'
+      ? 'TH'
+      : protocol === 'matter'
+      ? 'MTR'
+      : 'WF';
+  const protoLabel = hardwareType === 'knx_panel' ? 'KNX Bus' : SMART_PROTOCOLS[protocol].shortName;
 
   if (category === 'light_switch') {
     const gangs = Math.min(Math.max(gangCount, 1), 4);
