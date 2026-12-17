@@ -268,7 +268,7 @@ function clearanceMetres(point: Point, walls: WallSegment[], metresPerUnit: numb
  * naming a room after one of those reads as nonsense, so only text that can be a room name is used.
  */
 const NOT_A_ROOM_NAME =
-  /(outlet|height|legend|socket|camera|speaker|floor box|board|thermostat|intercom|module|indicated|typical|detail|drawing|scale|sheet|notes|signature|revision|f\.f\.l|^fb$|^wp$|^tv$|^data$|^rev$|^date$)/i;
+  /(outlet|height|legend|socket|camera|speaker|floor box|board|thermostat|intercom|module|indicated|typical|detail|drawing|scale|sheet|notes|signature|revision|plan|electrical|layout|title|block|f\.f\.l|^fb$|^wp$|^tv$|^data$|^rev$|^date$)/i;
 
 function roomAt(point: Point, labels: { text: string; x: number; y: number }[]) {
   let best: { text: string; x: number; y: number } | null = null;
