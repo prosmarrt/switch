@@ -9,6 +9,7 @@ import {
 } from '../types';
 import { CodeCounterSettings, SwitchCounterCrop } from './switchCounterEngine';
 import { buildGriddedImage } from './gridOverlay';
+import legendDefaultUrl from '../assets/legend-default.jpg';
 import { apiRequestsSoFar } from '../services/geminiQueue';
 import { buildInkImage, nearestWallSide, verifyCandidate } from './markVerifier';
 import { loadImageElement, LocalScanSummary, runLocalDrawingAnalysis } from '../services/localAnalysis';
@@ -288,6 +289,31 @@ function renderRegionToJpeg(
   };
 }
 
+/**
+ * The office legend that ships with the app, as a data URL the Worker can forward to the model.
+ * A project can carry its own legend image instead; that one is used when it is present.
+ */
+let defaultLegendCache: string | null = null;
+async function loadLegendDataUrl(project: Project): Promise<string | null> {
+  if (project.legendImageDataUrl) return project.legendImageDataUrl;
+  if (defaultLegendCache) return defaultLegendCache;
+  try {
+    const response = await fetch(legendDefaultUrl);
+    const blob = await response.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+    defaultLegendCache = dataUrl;
+    return dataUrl;
+  } catch (err) {
+    console.warn('[analyze-drawing] Legend image could not be loaded:', err);
+    return null;
+  }
+}
+
 interface RawServerResponse {
   model?: string;
   detections: ServerAnalysisDetection[];
@@ -303,6 +329,8 @@ async function postAnalyzeDrawingRequest(payload: {
   pageNumber: number;
   mode: 'legend' | 'quadrant' | 'full' | 'marks';
   grid?: { cols: number; rows: number };
+  /** The symbol legend image, sent with the drawing in the same request. */
+  legendImageBase64?: string;
   quadrantHint?: string;
   legendContext?: string;
   originX?: number;
@@ -577,6 +605,7 @@ export async function analyzeDrawing(
     jpegQuality: 0.85,
   });
   const gridded = buildGriddedImage(img, { maxLongestSide: 2200, jpegQuality: 0.88 });
+  const legendImageBase64 = (await loadLegendDataUrl(project)) || undefined;
   const requestsBefore = apiRequestsSoFar();
 
   let rawResult: RawServerResponse;
@@ -591,6 +620,7 @@ export async function analyzeDrawing(
           pageNumber,
           mode: 'marks',
           grid: { cols: gridded.cols, rows: gridded.rows },
+          legendImageBase64,
         }),
     });
   } catch (err: any) {

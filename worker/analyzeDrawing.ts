@@ -278,6 +278,7 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
       quadrantHint = '',
       legendContext = '',
       mode = 'full',
+      legendImageBase64 = '',
       originX = 0,
       originY = 0,
       quadrantWidth = 100,
@@ -407,10 +408,33 @@ Return JSON ONLY matching the schema.`;
         required: ['marks'],
       };
 
+      // The legend travels with the drawing in the same request: the model sees the actual glyph
+      // shapes, not only the written rules, and it is still one request.
+      const legendPart = (() => {
+        if (typeof legendImageBase64 !== 'string' || legendImageBase64.length < 100) return null;
+        const parsedLegend = parseImageDataUrl(legendImageBase64);
+        if ('error' in parsedLegend) return null;
+        return { mimeType: parsedLegend.mimeType, data: parsedLegend.cleanBase64 };
+      })();
+
       const marksCall = await runGeminiWithFallback({
         apiKey,
         contents: {
-          parts: [{ inlineData: { mimeType, data: cleanBase64 } }, { text: marksPrompt }],
+          parts: [
+            ...(legendPart
+              ? [
+                  {
+                    text:
+                      'FIRST IMAGE: the symbol legend for this office. Read the glyph shapes in it. ' +
+                      'SECOND IMAGE: the drawing to analyse, which has the numbered grid on it.',
+                  },
+                  { inlineData: { mimeType: legendPart.mimeType, data: legendPart.data } },
+                ]
+              : []),
+            { text: 'THE DRAWING:' },
+            { inlineData: { mimeType, data: cleanBase64 } },
+            { text: marksPrompt },
+          ],
         },
         responseSchema: marksSchema,
         passLabel: 'analyze-drawing Marks',

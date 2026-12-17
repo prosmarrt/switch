@@ -197,6 +197,8 @@ export interface Project {
   activeFloorId?: string;
   defaultProtocol?: SmartProtocol; // 'wifi' | 'zigbee' | 'matter' | 'thread'
   defaultSwitchHardwareType?: SwitchHardwareType; // 'mini_switch' | 'touch_push' | 'knx_panel'
+  /** This project's own legend image (data URL). When empty, the office legend that ships with the app is sent. */
+  legendImageDataUrl?: string;
   drawings: DrawingFile[];
   detections: DeviceDetection[];
   zigbeeConfig: ZigbeeProjectConfig;
