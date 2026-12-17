@@ -997,7 +997,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
 
               {/* 1. RF HEATWAVE CONTINUOUS COVERAGE BLOOM */}
               {project.zigbeeConfig.showHeatwave && (
-                <g className="mix-blend-multiply">
+                <g>
                   {/* Gateways Heatwave Bloom */}
                   {pageHubs.map(hub => {
                     const r = zigbeeStatus.normalizedRadius;
