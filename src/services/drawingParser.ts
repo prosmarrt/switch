@@ -363,7 +363,14 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
   // so the placement advice can count how many a signal has to cross. Symbol ticks and text
   // strokes are far shorter than 5% of the sheet, so the length filter drops them; the count is
   // capped because every candidate position is tested against every wall.
-  const wallSegments = wallSegmentsFromEntities(entities, { minX, maxX, minY, maxY });
+  // 2% of the diagonal rather than 5%: a bathroom wall is about 2 m on a 25 m sheet, and at 5% it
+  // was dropped, so the plan looked like one open space and the advice could not tell a bathroom
+  // from a bedroom. Short walls are what makes a small closed room readable.
+  const wallSegments = wallSegmentsFromEntities(
+    entities,
+    { minX, maxX, minY, maxY },
+    { minLengthFraction: 0.02, maxSegments: 600 }
+  );
 
   // Room names, so the placement advice can keep a gateway out of a bathroom or a kitchen.
   const roomLabels: { text: string; x: number; y: number }[] = [];
