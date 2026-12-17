@@ -279,6 +279,7 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
       legendContext = '',
       mode = 'full',
       legendImageBase64 = '',
+      inkCells = [],
       originX = 0,
       originY = 0,
       quadrantWidth = 100,
@@ -321,13 +322,18 @@ export async function handleAnalyzeDrawing(body: any, apiKey: string): Promise<{
       const rows = Math.min(20, Math.max(2, Math.round(Number(gridIn.rows) || 9)));
       const lastColumn = String.fromCharCode(65 + cols - 1);
 
+      const requestedCells: string[] = Array.isArray(inkCells)
+        ? inkCells.map((c: any) => String(c).trim().toUpperCase()).filter((c: string) => /^[A-Z]\d{1,2}$/.test(c))
+        : [];
+      const inkCellList = requestedCells.length > 0 ? requestedCells.join(', ') : '(no cell list was supplied: decide every cell of the grid)';
+
       const marksPrompt = `You are an expert electrical CAD engineer reading a floor plan (${fileName}, page ${Number(pageNumber) || 1}).
 
 THE NUMBERED GRID
 This image has a grid drawn on it: ${cols} columns lettered A..${lastColumn} from left to right, and ${rows} rows numbered 1..${rows} from top to bottom. Every cell carries its own label in its top-left corner (for example D4).
 
 YOUR TASK
-Find every switch and control symbol on the sheet and report WHERE each one is. One entry per symbol. Do not count anything, do not total anything, do not write notes, and do not estimate pixel positions: the cell id is the only position you report.
+Find every switch and control symbol on the sheet and report WHERE each one is. One entry per symbol. Do not count anything, do not total anything, do not write notes, and do not estimate pixel positions: the cell id is the only position you report. Work through the sheet systematically, cell by cell, so nothing is missed.
 
 THE PROJECT SYMBOL LEGEND
 - Circle with 1, 2 or 3 short parallel strokes (ticks) on a stem = a light switch. The number of ticks IS the gang count.
@@ -353,7 +359,9 @@ RULES THAT MATTER
 - The only shutter that counts is the electric blind / roller-shutter SYMBOL (its own glyph on the sheet), category "shutter". A window or a curtain drawn as a building element is not a device and must not appear in the answer at all.
 - If you can see a switch-like symbol but cannot classify it, report it as "unknown" with its cell rather than dropping it.
 - An empty list is a valid answer when the sheet has no switch symbols. Never invent a cell that holds no symbol.
-- Report every symbol once. Do not report the same symbol in two cells.
+- Report every symbol once, in the single cell that holds it.
+- COMMIT TO ONE CATEGORY. Match the glyph to one row of the legend image beside the drawing. If it does not match a row clearly, answer category "unknown" and hasDevice true; never guess between two categories.
+- A dimmer is a circle drawn inside a circle with a CLEAR centre. A solid dot inside a circle is a switch, not a dimmer. Two separate circles side by side are a double dimmer; a single circle with a dot is not.
 
 Return JSON ONLY matching the schema.`;
 
@@ -362,13 +370,17 @@ Return JSON ONLY matching the schema.`;
         properties: {
           marks: {
             type: Type.ARRAY,
-            description: 'One entry per symbol seen on the sheet, in any order',
+            description: 'One entry per listed cell, in the order the cells were listed',
             items: {
               type: Type.OBJECT,
               properties: {
                 cell: {
                   type: Type.STRING,
-                  description: `Grid cell id holding the symbol, letter A-${lastColumn} then row 1-${rows}, e.g. D4`,
+                  description: `Grid cell id, letter A-${lastColumn} then row 1-${rows}, e.g. D4`,
+                },
+                hasDevice: {
+                  type: Type.BOOLEAN,
+                  description: 'True only when this cell holds a device symbol; false for walls, furniture, text or hatching',
                 },
                 category: {
                   type: Type.STRING,
@@ -399,7 +411,7 @@ Return JSON ONLY matching the schema.`;
                   description: 'Room name printed on the sheet around that cell, or "Unassigned"',
                 },
               },
-              required: ['cell', 'category'],
+              required: ['cell', 'hasDevice'],
             },
           },
           unreadable: {
@@ -477,6 +489,7 @@ Return JSON ONLY matching the schema.`;
       const marks: AnalyzedDetection[] = [];
 
       for (const raw of rawMarks) {
+        if (raw?.hasDevice === false) continue;
         const cellRaw = String(raw?.cell ?? '').trim().toUpperCase();
         const match = cellRaw.match(/^([A-Z])\s*-?\s*(\d{1,2})$/);
         const col = match ? match[1].charCodeAt(0) - 65 : -1;

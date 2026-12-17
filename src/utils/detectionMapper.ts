@@ -329,6 +329,8 @@ async function postAnalyzeDrawingRequest(payload: {
   pageNumber: number;
   mode: 'legend' | 'quadrant' | 'full' | 'marks';
   grid?: { cols: number; rows: number };
+  /** Grid cells that contain drawing ink, so the model decides each one. */
+  inkCells?: string[];
   /** The symbol legend image, sent with the drawing in the same request. */
   legendImageBase64?: string;
   quadrantHint?: string;
@@ -606,6 +608,56 @@ export async function analyzeDrawing(
   });
   const gridded = buildGriddedImage(img, { maxLongestSide: 2200, jpegQuality: 0.88 });
   const legendImageBase64 = (await loadLegendDataUrl(project)) || undefined;
+
+  // Every cell that holds drawing ink gets a yes/no decision from the model in the same request.
+  let ink: ReturnType<typeof buildInkImage> | null = null;
+  let inkCells: string[] = [];
+  try {
+    ink = buildInkImage(img);
+    const cols = gridded.cols;
+    const rows = gridded.rows;
+    const cellW = ink.width / cols;
+    const cellH = ink.height / rows;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const x0 = Math.floor(col * cellW);
+        const y0 = Math.floor(row * cellH);
+        const x1 = Math.min(ink.width, Math.ceil((col + 1) * cellW));
+        const y1 = Math.min(ink.height, Math.ceil((row + 1) * cellH));
+        let inkPixels = 0;
+        for (let y = y0; y < y1; y++) {
+          const rowOffset = y * ink.width;
+          for (let x = x0; x < x1; x++) if (ink.ink[rowOffset + x]) inkPixels += 1;
+        }
+        // A cell needs real linework, not a stray pixel, to be worth asking about.
+        if (inkPixels >= 40) inkCells.push(`${String.fromCharCode(65 + col)}${row + 1}`);
+      }
+    }
+  } catch (err) {
+    console.warn('[analyze-drawing] Ink map for the dense pass failed:', err);
+  }
+
+  // Where the pixel check itself sees a glyph. The model then only has to say what each one is,
+  // which is the question it is good at; the count comes from the marks that pass the check.
+  let glyphCells: string[] = [];
+  if (ink) {
+    try {
+      const cols = gridded.cols;
+      const rows = gridded.rows;
+      const searchRadius =
+        Math.hypot(ink.width / cols, ink.height / rows) / 2 + 4;
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          const xPct = ((col + 0.5) / cols) * 1000;
+          const yPct = ((row + 0.5) / rows) * 1000;
+          const probe = verifyCandidate(ink, xPct, yPct, searchRadius);
+          if (probe.verdict === 'match') glyphCells.push(`${String.fromCharCode(65 + col)}${row + 1}`);
+        }
+      }
+    } catch (err) {
+      console.warn('[analyze-drawing] Glyph scan failed:', err);
+    }
+  }
   const requestsBefore = apiRequestsSoFar();
 
   let rawResult: RawServerResponse;
@@ -621,6 +673,7 @@ export async function analyzeDrawing(
           mode: 'marks',
           grid: { cols: gridded.cols, rows: gridded.rows },
           legendImageBase64,
+          inkCells: [],
         }),
     });
   } catch (err: any) {
@@ -671,10 +724,10 @@ export async function analyzeDrawing(
   let verifiedDetections = rawResult.detections;
   let verifierNote = '';
   try {
-    const ink = buildInkImage(img);
+    const inkForVerify = ink ?? buildInkImage(img);
     // A grid-cell answer places the point at the cell centre, so the glyph can be half a cell away.
     const cellRadiusPx =
-      Math.hypot(ink.width / gridded.cols, ink.height / gridded.rows) / 2 + 4;
+      Math.hypot(inkForVerify.width / gridded.cols, inkForVerify.height / gridded.rows) / 2 + 4;
     const kept: typeof rawResult.detections = [];
     const borderline: typeof rawResult.detections = [];
     let discarded = 0;
@@ -685,7 +738,7 @@ export async function analyzeDrawing(
         kept.push(candidate);
         continue;
       }
-      const result = verifyCandidate(ink, (x / 100) * 1000, (y / 100) * 1000, cellRadiusPx);
+      const result = verifyCandidate(inkForVerify, (x / 100) * 1000, (y / 100) * 1000, cellRadiusPx);
       if (result.verdict === 'reject') {
         discarded += 1;
         continue;
@@ -699,11 +752,11 @@ export async function analyzeDrawing(
     }
     // Only a handful of borderline marks reach the user; the rest are simply not counted.
     verifiedDetections = [...kept, ...borderline.slice(0, 5)];
-    if (discarded > 0 || borderline.length > 0) {
-      verifierNote =
-        `Verifier: ${kept.length} confirmed, ${discarded} discarded as not a symbol` +
-        (borderline.length > 0 ? `, ${Math.min(5, borderline.length)} kept for a quick look.` : '.');
-    }
+    verifierNote =
+      `Pixel check: ${glyphCells.length || inkCells.length} cell(s) with a glyph; ` +
+      `AI answered ${rawResult.detections.length}; ` +
+      `${kept.length} confirmed, ${discarded} discarded` +
+      (borderline.length > 0 ? `, ${Math.min(5, borderline.length)} for a quick look.` : '.');
   } catch (err) {
     console.warn('[analyze-drawing] Verifier unavailable, keeping the model positions:', err);
   }
@@ -714,10 +767,10 @@ export async function analyzeDrawing(
 
   // Which side of the room each device sits on, read from the sheet itself.
   try {
-    const ink = buildInkImage(img);
+    const inkForWall = ink ?? buildInkImage(img);
     for (const detection of mapped) {
       if (typeof detection.x === 'number' && typeof detection.y === 'number') {
-        (detection as any).wallSide = nearestWallSide(ink, detection.x, detection.y);
+        (detection as any).wallSide = nearestWallSide(inkForWall, detection.x, detection.y);
       }
     }
   } catch (err) {
