@@ -77,7 +77,7 @@ function asCircle(sub: SubPath): { cx: number; cy: number; r: number } | null {
   const r = radii.reduce((a, b) => a + b, 0) / n;
   if (r < 2) return null;
   const deviation = radii.reduce((a, b) => a + Math.abs(b - r), 0) / n / r;
-  if (deviation > 0.08) return null;
+  if (deviation > 0.12) return null;
   return { cx, cy, r };
 }
 
@@ -102,6 +102,7 @@ export function extractVectorSymbols(
   }
 ): VectorSymbol[] {
   const circles: { cx: number; cy: number; r: number; filled: boolean }[] = [];
+  const frames: { x0: number; y0: number; x1: number; y1: number }[] = [];
   const segments: { a: [number, number]; b: [number, number]; len: number; ang: number }[] = [];
 
   // The path coordinates in the display list are in the page's own content space, not in device
@@ -167,6 +168,26 @@ export function extractVectorSymbols(
         circles.push({ ...circle, filled });
         continue;
       }
+      // A legend or title table is a big closed rectangle. The samples drawn inside it are keys to
+      // the symbols, not symbols on the plan, so they must not be counted.
+      if (sub.closed && sub.pts.length >= 4 && sub.pts.length <= 8) {
+        const xs = sub.pts.map(p => p[0]);
+        const ys = sub.pts.map(p => p[1]);
+        const w = Math.max(...xs) - Math.min(...xs);
+        const h = Math.max(...ys) - Math.min(...ys);
+        const pageArea = Math.max(1, viewport.width * viewport.height);
+        if (w * h > pageArea * 0.02 && w * h < pageArea * 0.4) {
+          frames.push({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+        }
+      }
+      // A symbol is built from short strokes. A wall is a long polyline, and a long polyline is
+      // made of many short segments that would otherwise be counted as ticks, so the whole subpath
+      // is skipped once its own extent is bigger than a symbol.
+      const xs = sub.pts.map(q => q[0]);
+      const ys = sub.pts.map(q => q[1]);
+      const subDiag = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      const pageDiag = Math.hypot(viewport.width, viewport.height) || 1;
+      if (subDiag > pageDiag * 0.013) continue;
       for (let k = 1; k < sub.pts.length; k++) {
         const a = sub.pts[k - 1];
         const b = sub.pts[k];
@@ -178,76 +199,72 @@ export function extractVectorSymbols(
     }
   }
 
+  // Everything below is measured in multiples of the circle's own radius, so it holds at any
+  // viewport scale. Only the two absolute length gates are expressed against the page diagonal.
+  const diagonal = Math.hypot(viewport.width, viewport.height) || 1;
+  const minStroke = diagonal * 0.001;
+  const maxStroke = diagonal * 0.0113;
+  const strokes = segments.filter(seg => seg.len >= minStroke && seg.len <= maxStroke);
+
   const symbols: VectorSymbol[] = [];
   for (const circle of circles) {
-    const near = segments.filter(segment => {
-      const mx = (segment.a[0] + segment.b[0]) / 2;
-      const my = (segment.a[1] + segment.b[1]) / 2;
-      const distance = Math.hypot(mx - circle.cx, my - circle.cy);
-      return (
-        distance > circle.r * 0.9 &&
-        distance < circle.r * 3.4 &&
-        segment.len > circle.r * 0.45 &&
-        segment.len < circle.r * 3
-      );
-    });
+    const r = circle.r;
+    if (r < diagonal * 0.001 || r > diagonal * 0.004) continue;
+    if (frames.some(f => circle.cx > f.x0 && circle.cx < f.x1 && circle.cy > f.y0 && circle.cy < f.y1)) continue;
 
     // A switch glyph is a circle with one or more stems, and each stem carries a comb of short
     // parallel ticks across its outer end. Per the drawing's own rule: each comb is one physical
     // switch, and the ticks on that comb are its gangs. A symbol with two combs is two switches,
     // not one two-way switch.
     const found: { ang: number; ticks: number }[] = [];
-    for (const stem of near) {
-      const sx = (stem.a[0] + stem.b[0]) / 2;
-      const sy = (stem.a[1] + stem.b[1]) / 2;
-      const ang = Math.atan2(sy - circle.cy, sx - circle.cx);
-      const cos = Math.cos(ang);
-      const sin = Math.sin(ang);
-      const along = (sx - circle.cx) * cos + (sy - circle.cy) * sin;
-      if (along < circle.r * 1.1 || along > circle.r * 2.6) continue;
-      const dA = Math.hypot(stem.a[0] - circle.cx, stem.a[1] - circle.cy);
-      const dB = Math.hypot(stem.b[0] - circle.cx, stem.b[1] - circle.cy);
-      const nearEnd = Math.min(dA, dB);
-      const farEnd = Math.max(dA, dB);
-      if (nearEnd > circle.r * 1.9 || farEnd > circle.r * 3.6 || farEnd < circle.r * 1.6) continue;
-      // A stem points straight out of the circle, so its own line passes through the centre. A tick
-      // is offset sideways by about a radius and does not; without this a glyph's own ticks read as
-      // extra stems and one switch becomes three.
+    for (const stem of strokes) {
+      // A stem points straight out of the circle, so its own line passes through the centre.
       const vx = stem.b[0] - stem.a[0];
       const vy = stem.b[1] - stem.a[1];
       const vlen = Math.hypot(vx, vy) || 1;
       const perpendicular = Math.abs((circle.cx - stem.a[0]) * vy - (circle.cy - stem.a[1]) * vx) / vlen;
-      if (perpendicular > circle.r * 0.45) continue;
-      if (found.some(f => Math.abs(Math.sin(f.ang - ang)) < 0.25)) continue;
+      if (perpendicular > r * 0.5) continue;
+      const dA = Math.hypot(stem.a[0] - circle.cx, stem.a[1] - circle.cy);
+      const dB = Math.hypot(stem.b[0] - circle.cx, stem.b[1] - circle.cy);
+      const nearEnd = Math.min(dA, dB);
+      const farEnd = Math.max(dA, dB);
+      if (nearEnd > r * 2.4 || farEnd > r * 9 || farEnd < r * 1.6) continue;
+
+      const ang = Math.atan2((stem.a[1] + stem.b[1]) / 2 - circle.cy, (stem.a[0] + stem.b[0]) / 2 - circle.cx);
+      const cos = Math.cos(ang);
+      const sin = Math.sin(ang);
 
       let ticks = 0;
-      for (const segment of near) {
-        if (Math.abs(Math.sin(segment.ang - ang)) < 0.85) continue;
-        const mx = (segment.a[0] + segment.b[0]) / 2;
-        const my = (segment.a[1] + segment.b[1]) / 2;
-        const t = (mx - circle.cx) * cos + (my - circle.cy) * sin;
+      for (const t of strokes) {
+        if (t === stem) continue;
+        if (Math.abs(Math.sin(t.ang - ang)) < 0.8) continue;   // not across the stem
+        const mx = (t.a[0] + t.b[0]) / 2;
+        const my = (t.a[1] + t.b[1]) / 2;
+        const along = (mx - circle.cx) * cos + (my - circle.cy) * sin;
         const lateral = -(mx - circle.cx) * sin + (my - circle.cy) * cos;
-        if (t < circle.r * 1.5 || t > circle.r * 3.1) continue;
-        if (Math.abs(lateral) > circle.r * 1.1) continue;
-        if (segment.len < circle.r * 0.6 || segment.len > circle.r * 2.2) continue;
+        // The ticks of a comb sit together at the stem's far end. A dashed ceiling line crossing
+        // the glyph also gives perpendicular strokes, but they run along the whole stem, so
+        // requiring the ticks to cluster at the end is what separates a comb from a dash line.
+        if (along < farEnd - r * 2.5 || along > farEnd + r * 1.5) continue;
+        if (Math.abs(lateral) > r * 1.8) continue;
+        if (t.len < r * 0.7 || t.len > r * 5) continue;
         ticks += 1;
       }
-      if (ticks > 4) continue;
-      found.push({ ang, ticks });
+      if (ticks < 2) continue;                                  // a comb needs at least two ticks
+      if (found.some(f => Math.abs(Math.sin(f.ang - ang)) < 0.25)) continue;
+      found.push({ ang, ticks: Math.min(ticks, 4) });
     }
 
-    // A circle with no stem at all is not a switch: a door swing, a speaker or a camera ring.
-    if (found.length === 0) continue;
-
-    const ticksPerComb = found.map(f => (f.ticks === 0 ? 1 : f.ticks));
+    if (found.length === 0) continue;                           // no comb: not a switch
+    const ticksPerComb = found.map(f => f.ticks);
     symbols.push({
       x: (circle.cx / Math.max(1, viewport.width)) * 1000,
       y: (circle.cy / Math.max(1, viewport.height)) * 1000,
-      radius: circle.r,
+      radius: r,
       ticks: ticksPerComb.reduce((a, b) => a + b, 0),
       ticksPerComb,
       combs: ticksPerComb.length,
-      bareStem: found.some(f => f.ticks === 0),
+      bareStem: false,
       filled: circle.filled,
     });
   }
