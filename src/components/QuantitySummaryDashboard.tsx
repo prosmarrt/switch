@@ -743,6 +743,7 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                 <th className="py-2.5 px-2">Floor</th>
                 <th className="py-2.5 px-2">Devices</th>
                 <th className="py-2.5 px-2">Gangs</th>
+                <th className="py-2.5 px-2">Shutters</th>
                 <th className="py-2.5 px-3 font-bold text-sky-400">
                   {installationPlan.architecture === 'knx_panel' ? 'Keypads / channels' : 'Modules'}
                 </th>
@@ -756,6 +757,9 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                   <td className="py-2.5 px-2 text-slate-400">{room.floor}</td>
                   <td className="py-2.5 px-2 text-white tabular-nums">{room.units}</td>
                   <td className="py-2.5 px-2 text-slate-300 tabular-nums">{room.gangs}</td>
+                  <td className="py-2.5 px-2 text-emerald-400 tabular-nums">
+                    {room.shutters > 0 ? room.shutters : '—'}
+                  </td>
                   <td className="py-2.5 px-3 text-sky-400 font-bold tabular-nums">
                     {installationPlan.architecture === 'knx_panel'
                       ? `${room.keypads} / ${room.actuatorChannels}`
@@ -772,17 +776,27 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
           </table>
         </div>
 
-        {installationPlan.accessPoints.length > 0 && (
-          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800">
-            <span className="text-xs font-bold text-sky-300 block mb-1">Access point positions</span>
+        {(installationPlan.accessPoints.length > 0 || installationPlan.hubPositions.length > 0) && (
+          <div className="p-3 rounded-xl bg-slate-950/60 border border-slate-800 space-y-2">
+            <span className="text-xs font-bold text-sky-300 block">
+              {installationPlan.architecture === 'wifi' ? 'Access point positions' : 'Gateway / hub positions'}
+            </span>
             <ul className="text-[11px] text-slate-300 space-y-1 font-mono">
-              {installationPlan.accessPoints.map(ap => (
-                <li key={ap.label}>
-                  {ap.label}: {ap.room} — x {ap.x}, y {ap.y} (page units), reach {ap.radiusMeters} m
-                  {ap.coversDevices > 0 ? `, covers about ${ap.coversDevices} device(s)` : ''}
+              {[...installationPlan.hubPositions, ...installationPlan.accessPoints].map(position => (
+                <li key={position.label}>
+                  {position.label}: x {position.x}, y {position.y} (page units) — reach {position.radiusMeters} m
+                  ({position.wallType} × {position.wallFactor}), expected coverage{' '}
+                  {position.coveragePercent}% of the devices
+                  {'coversDevices' in position && Number(position.coversDevices) > 0
+                    ? `, about ${Number(position.coversDevices)} device(s)`
+                    : ''}
                 </li>
               ))}
             </ul>
+            <p className="text-[10px] text-slate-500">
+              The position is chosen by the coverage model from the detected devices and the drawing's own
+              scale; it is marked on the drawing in the Switch Counter view.
+            </p>
           </div>
         )}
 

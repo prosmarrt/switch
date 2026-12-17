@@ -336,18 +336,21 @@ THE PROJECT SYMBOL LEGEND
 - Two circles side by side = double dimmer.
 - A triangle = light socket (a load point, still report it).
 - A triangle inside a square = floor light socket (a load point, still report it).
-- Shutter/blind/curtain switch, AC thermostat or gateway/hub: only when the symbol is explicit or labelled.
+- Shutter/blind/curtain SWITCH (a switch that controls a shutter): category "shutter". It is its own category and never a lighting switch, and it carries no gang count.
+- A window, a roller-shutter box or a wall element drawn as double lines or a boxed opening is NOT a switch and must not be reported. If the sheet shows shutters that way, say so in unreadable[] as "shutters are drawn as window elements".
+- AC thermostat or gateway/hub: only when the symbol is explicit or labelled.
 
 FOR EACH SYMBOL RETURN
 - cell: the grid cell that contains it, letter and number (for example "D4"). Required.
 - category: light_switch, dimmer, double_dimmer, light_socket, floor_light_socket, shutter, ac, gateway, or unknown.
-- ticks: how many parallel strokes the symbol shows (1 to 4), or null when there are none or you cannot tell.
+- ticks: how many parallel strokes the symbol shows (1 to 4), or null when there are none or you cannot tell. Shutters, AC and gateways have no ticks.
 - filled: true when the circle is solid, false when it is hollow, null when the symbol has no circle.
 - room: the room name printed on the sheet for that cell (for example "Master Bedroom"), copied as written. Use "Unassigned" when the sheet does not name the room around that cell. Never invent a room name.
 
 RULES THAT MATTER
 - One entry per symbol, even when several symbols share one cell.
-- Wall lights (a half circle with two short lines), door swings, furniture, dimension marks and hatching are NOT switches. Do not report them.
+- NEVER report building elements as devices: windows (a double line or a boxed opening in a wall), doors and their swing arcs, curtains or drapes, wall lights (a half circle with two short lines), kitchen hobs and burners, sinks, furniture, dimension marks, text and hatching.
+- The only shutter that counts is the electric blind / roller-shutter SYMBOL (its own glyph on the sheet), category "shutter". A window or a curtain drawn as a building element is not a device and must not appear in the answer at all.
 - If you can see a switch-like symbol but cannot classify it, report it as "unknown" with its cell rather than dropping it.
 - An empty list is a valid answer when the sheet has no switch symbols. Never invent a cell that holds no symbol.
 - Report every symbol once. Do not report the same symbol in two cells.

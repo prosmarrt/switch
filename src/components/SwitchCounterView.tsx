@@ -29,6 +29,7 @@ import { analyzeDrawing } from '../utils/detectionMapper';
 import { ConfirmModal } from './ConfirmModal';
 import { CodeCounterSettings } from '../utils/switchCounterEngine';
 import { buildMarksDxf, marksDxfFileName } from '../utils/marksDxf';
+import { buildPlacementRecommendation } from '../utils/placementAdvisor';
 
 interface SwitchCounterViewProps {
   project: Project;
@@ -96,6 +97,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   const [showCodeSettings, setShowCodeSettings] = useState(false);
 
   const activeProtocol: SmartProtocol = project.defaultProtocol || 'zigbee';
+
   const activeHardware: SwitchHardwareType = project.defaultSwitchHardwareType || 'touch_push';
 
   const activeDrawing = project.drawings.find(d => d.id === activeDrawingId) || project.drawings[0];
@@ -104,6 +106,15 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   // Filter detections for the active drawing
   const currentDetections = project.detections.filter(
     d => (!d.drawingId || d.drawingId === activeDrawing?.id) && (d.pageNumber === activePage || !d.pageNumber)
+  );
+
+  // Where the coverage model puts the gateway / access point, drawn on the same sheet as the devices.
+  const placementForDrawing = buildPlacementRecommendation(
+    currentDetections,
+    project.zigbeeConfig,
+    project.zigbeeConfig?.hubs || [],
+    activeProtocol,
+    project.drawings
   );
 
   // Lighting switch gang calculations (only from real detections that exist)
@@ -1066,6 +1077,70 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                   className="max-w-full h-auto block select-none pointer-events-none"
                   style={{ maxHeight: '460px' }}
                 />
+
+                {/* Gateway / access point position from the coverage model */}
+                <svg
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  viewBox="0 0 1000 1000"
+                  preserveAspectRatio="none"
+                >
+                  {[
+                    ...(placementForDrawing.bestPosition
+                      ? [{ label: activeProtocol === 'wifi' ? 'AP 1' : 'GW 1', ...placementForDrawing.bestPosition }]
+                      : []),
+                    ...placementForDrawing.extraPositions.map((position, index) => ({
+                      label: `${activeProtocol === 'wifi' ? 'AP' : 'GW'} ${index + 2}`,
+                      ...position,
+                    })),
+                  ]
+                    .filter(position => position.drawingId === activeDrawing?.id)
+                    .map(position => {
+                      const metresPerUnit = Math.max(
+                        0.001,
+                        (project.zigbeeConfig?.drawingScaleWidthMeters || 25) / 1000
+                      );
+                      const aspect = activeDrawing?.imageHeight && activeDrawing?.imageWidth
+                        ? activeDrawing.imageHeight / activeDrawing.imageWidth
+                        : 1;
+                      const radiusX = placementForDrawing.effectiveRadiusMeters / metresPerUnit;
+                      const radiusY = radiusX / aspect;
+                      return (
+                        <g key={position.label}>
+                          <ellipse
+                            cx={position.x}
+                            cy={position.y}
+                            rx={radiusX}
+                            ry={radiusY}
+                            fill="rgba(56, 189, 248, 0.10)"
+                            stroke="#38bdf8"
+                            strokeWidth="2"
+                            strokeDasharray="6 4"
+                          />
+                          <rect
+                            x={position.x - 30}
+                            y={position.y - 14}
+                            width="60"
+                            height="28"
+                            rx="14"
+                            fill="#0369a1"
+                            stroke="#e0f2fe"
+                            strokeWidth="2"
+                          />
+                          <text
+                            x={position.x}
+                            y={position.y + 4}
+                            textAnchor="middle"
+                            fill="#ffffff"
+                            fontSize="11"
+                            fontWeight="bold"
+                            fontFamily="monospace"
+                          >
+                            {position.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+                </svg>
 
                 {/* Markers Overlay */}
                 <svg

@@ -42,6 +42,7 @@ export interface RoomPlan {
   modules: number;
   keypads: number;
   actuatorChannels: number;
+  shutters: number;
 }
 
 export interface BoqLine {
@@ -68,9 +69,35 @@ export interface InstallationPlan {
     gateways: number;
     busCableMeters: number;
     busPowerSupplies: number;
+    shutters: number;
+    shutterChannels: number;
   };
   placements: PlacedDevice[];
-  accessPoints: { label: string; room: string; x: number; y: number; radiusMeters: number; coversDevices: number }[];
+  accessPoints: {
+    label: string;
+    room: string;
+    x: number;
+    y: number;
+    radiusMeters: number;
+    coversDevices: number;
+    wallFactor: number;
+    wallType: string;
+    coveragePercent: number;
+    drawingId: string;
+    pageNumber: number;
+  }[];
+  /** Zigbee/Thread hubs: the coordinator the coverage maths puts on the plan. */
+  hubPositions: {
+    label: string;
+    x: number;
+    y: number;
+    radiusMeters: number;
+    wallFactor: number;
+    wallType: string;
+    coveragePercent: number;
+    drawingId: string;
+    pageNumber: number;
+  }[];
   boq: BoqLine[];
   notes: string[];
   placement: PlacementRecommendation;
@@ -175,12 +202,14 @@ export function buildInstallationPlan(
         modules: 0,
         keypads: 0,
         actuatorChannels: 0,
+        shutters: 0,
       });
     }
     const row = roomMap.get(key)!;
     row.devices.push(placement);
     row.units += 1;
     row.gangs += placement.gangCount ?? 0;
+    if (placement.category === 'shutter_switch') row.shutters += 1;
   }
 
   const rooms = [...roomMap.values()].sort((a, b) =>
@@ -188,6 +217,8 @@ export function buildInstallationPlan(
   );
 
   const totalUnits = rooms.reduce((sum, room) => sum + room.units, 0);
+  const shutterDevices = devices.filter(d => String(d.category) === 'shutter_switch');
+  const shutterCount = shutterDevices.length;
   const totalGangs = rooms.reduce((sum, room) => sum + room.gangs, 0);
 
   for (const room of rooms) {
@@ -206,6 +237,40 @@ export function buildInstallationPlan(
 
   const placement = buildPlacementRecommendation(detections, config, config.hubs || [], protocol, drawings);
 
+  const wallLabel = placement.assumptions.find(a => a.startsWith('Reach:')) || '';
+  const wallType = (config.wallType || 'concrete_brick').replace(/_/g, ' ');
+  const hubPositions =
+    architecture === 'knx_panel'
+      ? []
+      : [
+          ...(placement.bestPosition
+            ? [
+                {
+                  label: 'GW 1',
+                  x: placement.bestPosition.x,
+                  y: placement.bestPosition.y,
+                  radiusMeters: placement.effectiveRadiusMeters,
+                  wallFactor: placement.wallFactor,
+                  wallType,
+                  coveragePercent: placement.recommendedCoveragePercent,
+                  drawingId: placement.bestPosition.drawingId,
+                  pageNumber: placement.bestPosition.pageNumber,
+                },
+              ]
+            : []),
+          ...placement.extraPositions.map((position, index) => ({
+            label: `GW ${index + 2}`,
+            x: position.x,
+            y: position.y,
+            radiusMeters: placement.effectiveRadiusMeters,
+            wallFactor: placement.wallFactor,
+            wallType,
+            coveragePercent: Math.round((position.devicesCovered / Math.max(1, position.totalDevices)) * 100),
+            drawingId: position.drawingId,
+            pageNumber: position.pageNumber,
+          })),
+        ];
+
   const accessPoints =
     architecture === 'wifi' || protocol === 'wifi'
       ? [
@@ -218,6 +283,11 @@ export function buildInstallationPlan(
                   y: placement.bestPosition.y,
                   radiusMeters: placement.effectiveRadiusMeters,
                   coversDevices: Math.round((placement.recommendedCoveragePercent / 100) * totalUnits),
+                  wallFactor: placement.wallFactor,
+                  wallType,
+                  coveragePercent: placement.recommendedCoveragePercent,
+                  drawingId: placement.bestPosition.drawingId,
+                  pageNumber: placement.bestPosition.pageNumber,
                 },
               ]
             : []),
@@ -227,7 +297,12 @@ export function buildInstallationPlan(
             x: position.x,
             y: position.y,
             radiusMeters: placement.effectiveRadiusMeters,
-            coversDevices: 0,
+            coversDevices: position.devicesCovered,
+            wallFactor: placement.wallFactor,
+            wallType,
+            coveragePercent: Math.round((position.devicesCovered / Math.max(1, position.totalDevices)) * 100),
+            drawingId: position.drawingId,
+            pageNumber: position.pageNumber,
           })),
         ]
       : [];
@@ -267,6 +342,18 @@ export function buildInstallationPlan(
         .map(r => `${r.room} ${r.gangs}G→${r.keypads}`)
         .join(', ')}`,
     });
+    if (shutterCount > 0) {
+      const shutterSku = getProductSkuDetails(protocol, hardware, 'shutter_switch', 0);
+      boq.push({
+        code: shutterSku.sku,
+        description: shutterSku.title,
+        qty: Math.ceil(shutterCount / 4),
+        unit: 'PCS',
+        derivation:
+          `${shutterCount} electric blind/shutter(s) ÷ 4 drives per shutter actuator, ` +
+          'on its own channel block, separate from lighting',
+      });
+    }
     for (const actuator of actuatorsFor(knxChannels)) {
       boq.push({
         code: `PS-KNX-ACT${actuator.size}`,
@@ -310,6 +397,19 @@ export function buildInstallationPlan(
         });
       }
     }
+    if (shutterCount > 0) {
+      const shutterSku = getProductSkuDetails(protocol, hardware, 'shutter_switch', 0);
+      boq.push({
+        code: shutterSku.sku,
+        description: shutterSku.title,
+        qty: shutterCount,
+        unit: 'PCS',
+        derivation:
+          `${shutterCount} electric blind/shutter symbol(s) on the sheet, each its own module. ` +
+          'Counted separately from lighting switches and never added to the gang total.',
+      });
+    }
+
     const hubSku = getProductSkuDetails(protocol, hardware, 'gateway', 0);
     boq.push({
       code: hubSku.sku,
@@ -333,6 +433,8 @@ export function buildInstallationPlan(
     }.`,
     `Positions are read from the drawing's own scale (drawing width ${(config.drawingScaleWidthMeters || 25).toFixed(1)} m).`,
     'Wall side is the nearest drawn line to each device, read from the sheet; it is approximate where the sheet does not draw walls clearly.',
+    wallLabel ? `Coverage: ${wallLabel}` : '',
+    'Shutters drawn as a window or wall element are not switch symbols, so they are not counted here; if this sheet has them, add them by hand.',
     ...placement.assumptions,
   ];
 
@@ -351,9 +453,12 @@ export function buildInstallationPlan(
       gateways: gatewayCount,
       busCableMeters,
       busPowerSupplies,
+      shutters: shutterCount,
+      shutterChannels: shutterCount,
     },
     placements,
     accessPoints,
+    hubPositions,
     boq,
     notes,
     placement,

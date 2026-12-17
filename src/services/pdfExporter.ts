@@ -524,6 +524,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       'Floor',
       'Devices',
       'Gangs',
+      'Shutters',
       plan.architecture === 'knx_panel' ? 'Keypads / channels' : 'Modules',
       'Devices in the room (mark @ wall side)',
     ]],
@@ -532,13 +533,14 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       room.floor,
       `${room.units}`,
       `${room.gangs}`,
+      room.shutters > 0 ? `${room.shutters}` : '-',
       plan.architecture === 'knx_panel' ? `${room.keypads} / ${room.actuatorChannels}` : `${room.modules}`,
       room.devices.map(d => `${d.mark}${d.wallSide !== 'Unassigned' ? ` @${d.wallSide}` : ''}`).join(', '),
     ]),
     theme: 'grid',
     headStyles: { fillColor: [2, 132, 199], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7, halign: 'center' },
     bodyStyles: { fontSize: 7, textColor: [30, 41, 59] },
-    columnStyles: { 0: { fontStyle: 'bold' }, 5: { fontSize: 6.5 } },
+    columnStyles: { 0: { fontStyle: 'bold' }, 6: { fontSize: 6.5 } },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     margin: { left: margin, right: margin },
   });
@@ -566,25 +568,37 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     margin: { left: margin, right: margin },
   });
 
-  if (plan.accessPoints.length > 0) {
+  const positionsToPrint = [...plan.hubPositions, ...plan.accessPoints];
+  if (positionsToPrint.length > 0) {
     yPos = (doc as any).lastAutoTable.finalY + 6;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(15, 23, 42);
-    doc.text('Access point positions', margin, yPos);
+    doc.text(
+      plan.architecture === 'wifi' ? 'Access point positions' : 'Gateway / hub positions',
+      margin,
+      yPos
+    );
     yPos += 4;
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);
     doc.setTextColor(71, 85, 105);
-    for (const ap of plan.accessPoints) {
+    for (const position of positionsToPrint) {
       doc.text(
-        `${ap.label}: ${ap.room} — x ${ap.x}, y ${ap.y} page units, reach ${ap.radiusMeters} m` +
-          (ap.coversDevices > 0 ? `, about ${ap.coversDevices} device(s) covered` : ''),
+        `${position.label}: x ${position.x}, y ${position.y} page units — reach ${position.radiusMeters} m ` +
+          `(${position.wallType} x ${position.wallFactor}), expected coverage ${position.coveragePercent}%`,
         margin,
         yPos
       );
       yPos += 3.6;
     }
+    doc.setFontSize(6.5);
+    doc.text(
+      'Positions are chosen by the coverage model from the detected devices and the drawing scale, and are marked on the drawing.',
+      margin,
+      yPos
+    );
+    yPos += 4;
   }
 
   yPos = Math.max(yPos, (doc as any).lastAutoTable.finalY) + 6;
