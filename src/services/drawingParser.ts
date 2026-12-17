@@ -98,6 +98,8 @@ export async function parsePdfFile(file: File): Promise<ParsedDrawingResult> {
 export interface DxfDeviceHit {
   category: DeviceDetection['category'];
   gangCount: number | null;
+  /** Only set when the name says so, so a re-imported export keeps one-way/two-way. */
+  way?: 'oneWay' | 'twoWay' | null;
   subType: string;
   /** 3 = block/text name, 2 = layer name, 1 = fallback guess. */
   strength: number;
@@ -115,10 +117,15 @@ export function matchDxfDevice(raw: string): DxfDeviceHit | null {
   const value = String(raw || '').toUpperCase().trim();
   if (!value) return null;
 
+  // Two-way is part of the device, not of the gang count, so it is read from the same name.
+  const twoWay = /(^|[^A-Z])2\s*-?\s*W(\b|$)|TWO[ _-]*WAY/.test(value);
+  const oneWay = /(^|[^A-Z])1\s*-?\s*W(\b|$)|ONE[ _-]*WAY/.test(value);
+
   const gang = (count: number): DxfDeviceHit => ({
     category: 'light_switch',
+    way: twoWay ? 'twoWay' : oneWay ? 'oneWay' : null,
     gangCount: count,
-    subType: `${count}-Gang Smart Light Switch`,
+    subType: `${count}-Gang ${twoWay ? 'Two Way ' : ''}Smart Light Switch`,
     strength: 2,
     matchedOn: value,
   });
@@ -364,6 +371,14 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
         ctx.stroke();
       }
 
+      // Our own exports carry a text label and a note beside every device. Those labels name the
+      // gang ("3G-1W"), so reading them would count every device twice.
+      const layerUpper = String(layer || '').toUpperCase();
+      if (layerUpper === 'PS-LABELS' || layerUpper === 'PS-NOTES') continue;
+      if (ent.type === 'TEXT' || ent.type === 'MTEXT') {
+        if (/^PS-LABELS$|^PS-NOTES$/.test(layerUpper)) continue;
+      }
+
       const anchor = entityAnchor(ent);
       if (!anchor) continue;
 
@@ -415,6 +430,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
     .map(cluster => ({
       category: cluster.best.category,
       gangCount: cluster.best.gangCount,
+      way: cluster.best.way ?? null,
       subType: cluster.best.subType,
       room: 'Unknown Room',
       x: Math.max(1, Math.min(999, cluster.best.x)),

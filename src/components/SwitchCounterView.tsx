@@ -169,7 +169,12 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
       onShowToast?.('There are no marks to export yet.', 'info');
       return;
     }
-    const dxf = buildMarksDxf(currentDetections, { drawingName: activeDrawing?.name });
+    const dxf = buildMarksDxf(currentDetections, {
+      drawingName: activeDrawing?.name,
+      widthPx: activeDrawing?.imageWidth,
+      heightPx: activeDrawing?.imageHeight,
+      isAiProposal: activeDrawing?.analysisPath === 'gemini',
+    });
     const blob = new Blob([dxf], { type: 'application/dxf' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -179,7 +184,11 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
     link.click();
     document.body.removeChild(link);
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-    onShowToast?.(`Exported ${currentDetections.length} mark(s) as DXF, one layer per category.`, 'success');
+    onShowToast?.(
+      `Exported ${currentDetections.length} device(s) as DXF. Open it over your drawing, correct it, ` +
+        `then upload the same file back - that count is exact.`,
+      'success'
+    );
   };
 
   const removeMark = (det: DeviceDetection) => {
@@ -1032,6 +1041,10 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-amber-300">click a wrong mark on the drawing to remove it</span>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-400">
+                exported DXF = the AI proposal; the count is exact only after you correct it and upload it back
+              </span>
               {lastDeletedMark && (
                 <button
                   onClick={undoDeleteMark}
@@ -1060,10 +1073,10 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
               <button
                 onClick={exportMarksDxf}
                 className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
-                title="Export the marks you kept as a DXF: one point, one small circle and a label per device, on a layer per category, so you can open it over your own drawing in CAD."
+                title="Export the detected devices as a DXF in your drawing own coordinates: one block per device, a layer per category, the gang count and one-way/two-way in the label. Correct it in CAD and upload it back for an exact count."
               >
                 <Download className="w-3.5 h-3.5 text-sky-400" />
-                <span>Export marks DXF</span>
+                <span>Export devices as DXF</span>
               </button>
             </div>
           </div>
