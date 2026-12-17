@@ -362,6 +362,9 @@ export function calculateZigbeeMeshStatus(
 
   let inRangeCount = 0;
   let deadZoneCount = 0;
+  // Devices on a sheet that carries no coordinator at all are not dead zones: they are waiting for
+  // a gateway. Counting them as dead zones put a warning on a plan where everything was covered.
+  let awaitingCoordinatorCount = 0;
 
   // Map each detection to its nearest hub or router
   const evaluatedDetections = detections.map(device => {
@@ -442,6 +445,7 @@ export function calculateZigbeeMeshStatus(
 
     const isConnected = signalLevel !== 'unreachable';
     if (isConnected) inRangeCount++;
+    else if (!hasHubOnPage && !hasHubOnFloor) awaitingCoordinatorCount++;
     else deadZoneCount++;
 
     return {
@@ -466,6 +470,7 @@ export function calculateZigbeeMeshStatus(
     inRangeCount,
     deadZoneCount,
     coveragePercentage,
+    awaitingCoordinatorCount,
     recommendedHubs,
     currentHubsCount: hubs.length,
     placedHubCount: coordinators.placedHubCount,

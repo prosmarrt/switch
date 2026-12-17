@@ -270,7 +270,12 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             >
               {status.deadZoneCount}
             </span>
-            <span className="text-xs text-slate-400">unreachable nodes</span>
+            <span className="text-xs text-slate-400">
+              unreachable nodes
+              {status.awaitingCoordinatorCount > 0
+                ? ` · ${status.awaitingCoordinatorCount} on sheets with no gateway yet`
+                : ''}
+            </span>
           </div>
           <p className="text-[11px] text-slate-400 mt-2">
             {advice.outOfRange.length > 0

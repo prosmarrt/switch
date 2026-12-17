@@ -28,6 +28,7 @@ import {
 import { Project, DeviceDetection, DeviceCategory, ZigbeeHub, DrawingFile, SwitchWay } from '../types';
 import { calculateZigbeeMeshStatus, gatewayDetectionsAsHubs } from '../utils/calculator';
 import { buildPlacementRecommendation } from '../utils/placementAdvisor';
+import { withoutDuplicateSheets } from '../utils/sheetIdentity';
 import { parsePdfFile, parseDxfFile, validateDwgFile } from '../services/drawingParser';
 import { vectorSymbolsToDetections } from '../utils/vectorPdf';
 import { ProSmartLogo } from './ProSmartLogo';
@@ -408,14 +409,23 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
       drawing?.coordinateAspect ||
       (drawing?.imageWidth && drawing?.imageHeight ? drawing.imageHeight / drawing.imageWidth : 1);
     const reach = zigbeeStatus.effectiveRadiusMeters;
-    const onPage = pageDetections.filter(d => d.x !== null && d.y !== null);
+    // Only the devices on this sheet, counted once: the number can never be larger than the sheet's
+    // own total, and a repeated upload of the same sheet is not a second set of devices.
+    const seen = new Set<string>();
+    const onPage = withoutDuplicateSheets(pageDetections, project.drawings).filter(d => {
+      if (d.x === null || d.y === null) return false;
+      const key = `${d.x}:${d.y}:${d.category}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
     let covered = 0;
     for (const device of onPage) {
       const dx = ((device.x as number) - hub.x) * metresPerUnit;
       const dy = ((device.y as number) - hub.y) * metresPerUnit * aspect;
       if (Math.hypot(dx, dy) <= reach) covered += 1;
     }
-    return { covered, total: onPage.length };
+    return { covered: Math.min(covered, onPage.length), total: onPage.length };
   };
 
   // Handle clicking on canvas to place device, hub, or an unplaced marker
@@ -1181,7 +1191,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                         : 'bg-rose-600/90 border-rose-300 text-white'
                     }`}
                   >
-                    {covered}/{total} direct{dead > 0 ? ` · ${dead} dead` : ''}
+                    {covered}/{total} devices{dead > 0 ? ` · ${dead} not covered` : ' · all covered'}
                   </div>
                 );
               })()}
@@ -1245,7 +1255,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                       : 'bg-rose-600/90 border-rose-300 text-white'
                   }`}
                 >
-                  {covered}/{total} direct{dead > 0 ? ` · ${dead} dead` : ''}
+                  {covered}/{total} devices{dead > 0 ? ` · ${dead} not covered` : ' · all covered'}
                 </div>
                 <button
                   onClick={event => {
