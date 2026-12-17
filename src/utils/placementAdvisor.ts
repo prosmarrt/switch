@@ -580,7 +580,7 @@ export function buildPlacementRecommendation(
       group.devices.some(device => {
         const dx = (device.x as number) - label.x;
         const dy = (device.y as number) - label.y;
-        return Math.hypot(dx, dy) < 200;
+        return Math.hypot(dx, dy) < 120;
       })
     );
     for (const point of candidates) {
