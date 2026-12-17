@@ -216,6 +216,21 @@ function reachAfterWalls(radius: number, lossDb: number): number {
 }
 
 /**
+ * Is this point inside the building? A ray cast to the right of the point crosses an odd number of
+ * wall lines when it starts inside the outline. Without it the search happily puts a gateway on the
+ * blank paper outside the flat, which is exactly where nobody mounts one.
+ */
+function insideEnvelope(point: Point, walls: WallSegment[]): boolean {
+  if (walls.length === 0) return true;
+  const far: Point = { x: 1010, y: point.y };
+  let crossings = 0;
+  for (const wall of walls) {
+    if (segmentsCross(point, far, wall.a, wall.b)) crossings += 1;
+  }
+  return crossings % 2 === 1;
+}
+
+/**
  * Mesh repeaters, as a graph: two mains-powered devices within repeat range of each other can
  * carry each other's traffic. Coverage is then connectivity to the coordinator, not "some router
  * is near me" — the earlier version claimed a single gateway covered everything because every
@@ -485,7 +500,21 @@ export function buildPlacementRecommendation(
       totalLossDb: number;
     } | null = null;
 
+    // Keep the search on the plan itself: a point outside the devices' own footprint is outside the
+    // flat (or on the title block), and nobody mounts a gateway there.
+    const deviceXs = group.devices.map(device => device.x as number);
+    const deviceYs = group.devices.map(device => device.y as number);
+    const padX = Math.max(20, (Math.max(...deviceXs) - Math.min(...deviceXs)) * 0.05);
+    const padY = Math.max(20, (Math.max(...deviceYs) - Math.min(...deviceYs)) * 0.05);
+    const inFootprint = (point: Point) =>
+      point.x >= Math.min(...deviceXs) - padX &&
+      point.x <= Math.max(...deviceXs) + padX &&
+      point.y >= Math.min(...deviceYs) - padY &&
+      point.y <= Math.max(...deviceYs) + padY;
+
     for (const point of candidates) {
+      if (!inFootprint(point)) continue;
+      if (!insideEnvelope(point, walls)) continue;
       const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
       let worstMeters = 0;
       let sumMeters = 0;
@@ -518,6 +547,16 @@ export function buildPlacementRecommendation(
       if (better) best = { point, coveredCount: result.coveredCount, worstMeters, averageMeters, totalLossDb };
     }
 
+    if (!best && walls.length > 0) {
+      // The outline may not be closed (a broken wall line), so fall back to every candidate rather
+      // than shipping no advice at all.
+      for (const point of candidates) {
+        const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
+        if (!best || result.coveredCount > best.coveredCount) {
+          best = { point, coveredCount: result.coveredCount, worstMeters: 0, averageMeters: 0, totalLossDb: 0 };
+        }
+      }
+    }
     if (!best) return;
 
     const wallsCrossed =
@@ -565,6 +604,10 @@ export function buildPlacementRecommendation(
       const secondCandidates = candidatePositions(leftovers, radius, metersPerUnit);
       let second: { point: Point; coveredCount: number } | null = null;
       for (const point of secondCandidates) {
+        // Same rule as the first point: on the plan, inside the outline, and not on top of a point
+        // that is already placed.
+        if (!inFootprint(point)) continue;
+        if (!insideEnvelope(point, walls)) continue;
         if (takenPoints.some(taken => distanceMeters(point, taken as Point, metersPerUnit, verticalScale) < radius * 0.6)) {
           continue;
         }
