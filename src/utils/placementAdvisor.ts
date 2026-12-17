@@ -42,6 +42,12 @@ export interface PlacementPosition {
   y: number;
   devicesCovered: number;
   totalDevices: number;
+  /** Distance to the furthest device it still covers, in metres. Null when nothing is covered. */
+  worstCaseMeters?: number | null;
+  /** How much reach is left at that furthest device: the number that decides if it holds. */
+  marginMeters?: number | null;
+  /** Plain sentence saying why this point was chosen, printed next to the marker. */
+  reason?: string;
 }
 
 export interface PlacementRecommendation {
@@ -79,6 +85,14 @@ const WALL_LABELS: Record<string, string> = {
   drywall_gypsum: 'drywall / gypsum',
   open_plan: 'open layout',
 };
+
+/**
+ * An access point or a gateway is never mounted in free air: it sits in a wall box or a ceiling
+ * back-box, and the box plus the wall it is set into costs a few dB before the signal leaves the
+ * room it is in. That is modelled here as a further factor on the reach, applied on top of the
+ * wall-type factor, and it is printed as an assumption so nobody mistakes it for a measurement.
+ */
+const IN_WALL_FACTOR: Record<'mesh' | 'wifi', number> = { mesh: 0.85, wifi: 0.8 };
 
 function protocolUsesMesh(protocol: SmartProtocol): boolean {
   // Thread is the same 802.15.4 mesh as Zigbee. Matter runs over Thread or Wi-Fi; treat it as
@@ -132,55 +146,81 @@ function distanceMeters(
 }
 
 /**
- * For every device, how far it is from the nearest *other* mains-powered device that can
- * route for it. On Wi-Fi this is not used at all.
+ * Mesh repeaters, as a graph: two mains-powered devices within repeat range of each other can
+ * carry each other's traffic. Coverage is then connectivity to the coordinator, not "some router
+ * is near me" — the earlier version claimed a single gateway covered everything because every
+ * switch had a neighbour within reach, which says nothing about a path back to the gateway.
  */
-function nearestRouterDistances(
+function meshLinks(
   devices: DeviceDetection[],
+  radius: number,
   metersPerUnit: number,
-  verticalScale: number
-): number[] {
-  return devices.map((device, index) => {
-    let best = Infinity;
-    devices.forEach((other, otherIndex) => {
-      if (otherIndex === index) return;
+  verticalScale: number,
+  usesMesh: boolean
+): number[][] {
+  const links: number[][] = devices.map(() => []);
+  if (!usesMesh) return links;
+  const hop = radius * 0.9;
+  devices.forEach((device, i) => {
+    devices.forEach((other, j) => {
+      if (i === j) return;
       if (!isMeshRouter(other)) return;
       if (other.x === null || other.y === null) return;
-      const dist = distanceMeters(device as Point, other as Point, metersPerUnit, verticalScale);
-      if (dist < best) best = dist;
+      if (distanceMeters(device as Point, other as Point, metersPerUnit, verticalScale) <= hop) {
+        links[i].push(j);
+      }
     });
-    return best;
   });
+  return links;
 }
 
 interface CoverageResult {
   covered: boolean[];
   coveredCount: number;
+  /** Distance to the coordinator for a direct device, or to its nearest coordinator for a hopped one. */
+  metres: number[];
 }
 
-function coverageAt(
-  position: Point,
+/**
+ * What a set of coordinators reaches: every device within reach of one of them, plus (on a mesh)
+ * everything reachable from those through the repeater graph.
+ */
+function coverageFrom(
+  positions: Point[],
   devices: DeviceDetection[],
-  routerDistances: number[],
+  links: number[][],
   radius: number,
-  usesMesh: boolean,
   metersPerUnit: number,
   verticalScale: number
 ): CoverageResult {
-  const covered: boolean[] = [];
-  let coveredCount = 0;
+  const covered: boolean[] = devices.map(() => false);
+  const metres: number[] = devices.map(() => Infinity);
+  const queue: number[] = [];
 
   devices.forEach((device, index) => {
-    const direct = distanceMeters(position, device as Point, metersPerUnit, verticalScale);
-    const effective = usesMesh
-      ? Math.min(direct, routerDistances[index] * 0.9)
-      : direct;
-    const ok = effective <= radius;
-    covered.push(ok);
-    if (ok) coveredCount++;
+    let best = Infinity;
+    for (const position of positions) {
+      const dist = distanceMeters(position, device as Point, metersPerUnit, verticalScale);
+      if (dist < best) best = dist;
+    }
+    metres[index] = best;
+    if (best <= radius) {
+      covered[index] = true;
+      queue.push(index);
+    }
   });
 
-  return { covered, coveredCount };
+  while (queue.length > 0) {
+    const i = queue.pop() as number;
+    for (const j of links[i] || []) {
+      if (!covered[j]) {
+        covered[j] = true;
+        queue.push(j);
+      }
+    }
+  }
+
+  return { covered, coveredCount: covered.filter(Boolean).length, metres };
 }
 
 function candidatePositions(devices: DeviceDetection[], radiusMeters: number, metersPerUnit: number): Point[] {
@@ -222,7 +262,8 @@ export function buildPlacementRecommendation(
   const usesMesh = protocolUsesMesh(protocol);
   const wallKey = config.wallType || 'concrete_brick';
   const wallFactor = (WALL_FACTORS[wallKey] || WALL_FACTORS.concrete_brick)[usesMesh ? 'mesh' : 'wifi'];
-  const radius = Math.max(1, (config.indoorRadiusMeters || 12) * wallFactor);
+  const inWallFactor = IN_WALL_FACTOR[usesMesh ? 'mesh' : 'wifi'];
+  const radius = Math.max(1, (config.indoorRadiusMeters || 12) * wallFactor * inWallFactor);
   const metersPerUnit = Math.max(0.001, (config.drawingScaleWidthMeters || 25) / 1000);
   const verticalScaleByPage = verticalScaleByDrawing(drawings);
   const verticalScaleFor = (drawingId: string) => verticalScaleByPage[drawingId] ?? 1;
@@ -238,10 +279,11 @@ export function buildPlacementRecommendation(
 
   const actions: string[] = [];
   const assumptions: string[] = [
-    `Reach: ${config.indoorRadiusMeters || 12} m indoor radius × ${wallFactor} for ${WALL_LABELS[wallKey] || wallKey} = ${radius.toFixed(1)} m.`,
+    `Reach: ${config.indoorRadiusMeters || 12} m indoor radius × ${wallFactor} for ${WALL_LABELS[wallKey] || wallKey} × ${inWallFactor} for in-wall mounting = ${radius.toFixed(1)} m.`,
+    `In-wall: the ${usesMesh ? 'gateway' : 'access point'} is taken to sit in a wall box, so its reach is cut a further ${Math.round((1 - inWallFactor) * 100)}% before it leaves the room it is in.`,
     `Scale: the drawing width is set to ${(config.drawingScaleWidthMeters || 25).toFixed(1)} m, so distances are read from the plan's own scale.`,
     usesMesh
-      ? 'Mesh: a device also reaches the gateway through a mains-powered switch within reach (90% of its radius), which is how Zigbee and Thread behave. The check does not trace that switch\'s own path back to the gateway, so treat a router hop as "likely", not proven.'
+      ? 'Mesh: a device can also reach the gateway through a chain of mains-powered switches, each hop within 90% of the reach. The check walks that chain, so a device counts only when a path to the gateway exists.'
       : 'Wi-Fi: switches do not repeat for each other, so only the distance to the access point counts.',
     'Walls are not read from the plan. The wall type is one blanket factor, so treat the outer band of the radius as "one wall decides it".',
   ];
@@ -283,9 +325,8 @@ export function buildPlacementRecommendation(
       hub => hub.drawingId === group.drawingId && (hub.pageNumber || 1) === group.pageNumber
     );
     const verticalScale = verticalScaleFor(group.drawingId);
-    const routerDistances = usesMesh
-      ? nearestRouterDistances(group.devices, metersPerUnit, verticalScale)
-      : group.devices.map(() => Infinity);
+    const links = meshLinks(group.devices, radius, metersPerUnit, verticalScale, usesMesh);
+    const pageCoverage = coverageFrom(groupHubs, group.devices, links, radius, metersPerUnit, verticalScale);
 
     group.devices.forEach((device, index) => {
       let nearestHub = Infinity;
@@ -297,10 +338,10 @@ export function buildPlacementRecommendation(
       const direct = Number.isFinite(nearestHub) ? nearestHub : Infinity;
       // No gateway on this page means nothing is coordinated, so a nearby mains switch
       // cannot pull the device into range.
-      const effective =
-        groupHubs.length === 0 ? Infinity : usesMesh ? Math.min(direct, routerDistances[index] * 0.9) : direct;
+      const isCovered = groupHubs.length > 0 && pageCoverage.covered[index];
+      const effective = isCovered ? pageCoverage.metres[index] : direct;
 
-      if (effective <= radius) {
+      if (isCovered) {
         currentCovered++;
         currentCoveredByGroup.set(group.key, (currentCoveredByGroup.get(group.key) || 0) + 1);
         if (effective > radius * 0.6) {
@@ -342,32 +383,32 @@ export function buildPlacementRecommendation(
 
   groups.forEach(group => {
     const verticalScale = verticalScaleFor(group.drawingId);
-    const routerDistances = usesMesh
-      ? nearestRouterDistances(group.devices, metersPerUnit, verticalScale)
-      : group.devices.map(() => Infinity);
+    const links = meshLinks(group.devices, radius, metersPerUnit, verticalScale, usesMesh);
 
     const candidates = candidatePositions(group.devices, radius, metersPerUnit);
-    let best: { point: Point; coveredCount: number } | null = null;
+    let best: { point: Point; coveredCount: number; worstMeters: number; averageMeters: number } | null = null;
 
     for (const point of candidates) {
-      const result = coverageAt(point, group.devices, routerDistances, radius, usesMesh, metersPerUnit, verticalScale);
-      const score = result.coveredCount;
-      const centroidDistance =
-        group.devices.reduce(
-          (sum, device) => sum + distanceMeters(point, device as Point, metersPerUnit, verticalScale),
-          0
-        ) / group.devices.length;
+      const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale);
+      let worstMeters = 0;
+      let sumMeters = 0;
+      group.devices.forEach((device, index) => {
+        const effective = result.metres[index];
+        sumMeters += Number.isFinite(effective) ? effective : radius * 2;
+        if (result.covered[index] && effective > worstMeters) worstMeters = effective;
+      });
+      const averageMeters = sumMeters / Math.max(1, group.devices.length);
 
-      const bestCentroid = best
-        ? group.devices.reduce(
-            (sum, device) => sum + distanceMeters(best!.point, device as Point, metersPerUnit, verticalScale),
-            0
-          ) / group.devices.length
-        : Infinity;
-
-      if (!best || score > best.coveredCount || (score === best.coveredCount && centroidDistance < bestCentroid)) {
-        best = { point, coveredCount: score };
-      }
+      // Best means: covers the most devices; among equals, the point whose furthest covered device
+      // is nearest (the most margin before one wall decides it); then the nearest on average.
+      const better =
+        !best ||
+        result.coveredCount > best.coveredCount ||
+        (result.coveredCount === best.coveredCount && worstMeters < best.worstMeters - 0.01) ||
+        (result.coveredCount === best.coveredCount &&
+          Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
+          averageMeters < best.averageMeters);
+      if (better) best = { point, coveredCount: result.coveredCount, worstMeters, averageMeters };
     }
 
     if (!best) return;
@@ -380,6 +421,11 @@ export function buildPlacementRecommendation(
       y: best.point.y,
       devicesCovered: best.coveredCount,
       totalDevices: group.devices.length,
+      worstCaseMeters: Math.round(best.worstMeters * 10) / 10,
+      marginMeters: Math.round((radius - best.worstMeters) * 10) / 10,
+      reason:
+        `${best.coveredCount} of ${group.devices.length} device(s) fall inside the ${radius.toFixed(1)} m in-wall reach. ` +
+        `The furthest one it still covers is ${best.worstMeters.toFixed(1)} m away, so ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin is left before a wall decides it.`,
     };
 
     pageResults.push(position);
@@ -387,12 +433,11 @@ export function buildPlacementRecommendation(
     // More devices than one hub can carry: add a second position for the leftovers.
     const remaining = group.devices.length - best.coveredCount;
     if (remaining > 0 && group.devices.length > devicesPerHub) {
-      const covered = coverageAt(
-        best.point,
+      const covered = coverageFrom(
+        [best.point],
         group.devices,
-        routerDistances,
+        links,
         radius,
-        usesMesh,
         metersPerUnit,
         verticalScale
       );
@@ -402,12 +447,11 @@ export function buildPlacementRecommendation(
         let second: { point: Point; coveredCount: number } | null = null;
         for (const point of secondCandidates) {
           if (distanceMeters(point, best.point, metersPerUnit, verticalScale) < radius * 0.8) continue;
-          const result = coverageAt(
-            point,
+          const result = coverageFrom(
+            [point],
             leftovers,
-            routerDistances,
+            links,
             radius,
-            usesMesh,
             metersPerUnit,
             verticalScale
           );
@@ -424,6 +468,9 @@ export function buildPlacementRecommendation(
             y: second.point.y,
             devicesCovered: second.coveredCount,
             totalDevices: group.devices.length,
+            reason:
+              `Second point: it covers ${second.coveredCount} device(s) that the first one leaves outside its ` +
+              `${radius.toFixed(1)} m in-wall reach.`,
           });
         }
       }
@@ -511,6 +558,20 @@ export function buildPlacementRecommendation(
   if (coordinatorSet.coordinatorCount > hubsNeeded) {
     actions.push(
       `${coordinatorSet.coordinatorCount} coordinator(s) in use (${coordinatorSet.detectedGatewayCount} read from the drawings) but ${hubsNeeded} needed for ${placed.length} devices at ${devicesPerHub} per hub. Check the extras are there for a reason (separate floors, outbuildings) or drop them.`
+    );
+  }
+
+  // A position that only just reaches its furthest device is the one that fails on site, so say
+  // so instead of calling it covered.
+  if (bestPos && typeof bestPos.marginMeters === 'number' && bestPos.marginMeters < radius * 0.15) {
+    actions.push(
+      `The suggested point is tight: its furthest device is ${bestPos.worstCaseMeters} m away against a ${radius.toFixed(
+        1
+      )} m in-wall reach, so only ${bestPos.marginMeters} m is left. ${
+        usesMesh
+          ? 'A mains switch between them (a repeater) or one more hub on the far side makes it hold.'
+          : 'Add a second access point on the far side, or move this one toward the furthest devices.'
+      }`
     );
   }
 

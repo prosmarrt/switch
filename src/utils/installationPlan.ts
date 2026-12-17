@@ -85,6 +85,7 @@ export interface InstallationPlan {
     coveragePercent: number;
     drawingId: string;
     pageNumber: number;
+    reason?: string;
   }[];
   /** Zigbee/Thread hubs: the coordinator the coverage maths puts on the plan. */
   hubPositions: {
@@ -97,6 +98,7 @@ export interface InstallationPlan {
     coveragePercent: number;
     drawingId: string;
     pageNumber: number;
+    reason?: string;
   }[];
   boq: BoqLine[];
   notes: string[];
@@ -259,6 +261,7 @@ export function buildInstallationPlan(
                   coveragePercent: placement.recommendedCoveragePercent,
                   drawingId: placement.bestPosition.drawingId,
                   pageNumber: placement.bestPosition.pageNumber,
+                  reason: placement.bestPosition.reason,
                 },
               ]
             : []),
@@ -272,6 +275,7 @@ export function buildInstallationPlan(
             coveragePercent: Math.round((position.devicesCovered / Math.max(1, position.totalDevices)) * 100),
             drawingId: position.drawingId,
             pageNumber: position.pageNumber,
+            reason: position.reason,
           })),
         ];
 
@@ -292,6 +296,7 @@ export function buildInstallationPlan(
                   coveragePercent: placement.recommendedCoveragePercent,
                   drawingId: placement.bestPosition.drawingId,
                   pageNumber: placement.bestPosition.pageNumber,
+                  reason: placement.bestPosition.reason,
                 },
               ]
             : []),
@@ -307,6 +312,7 @@ export function buildInstallationPlan(
             coveragePercent: Math.round((position.devicesCovered / Math.max(1, position.totalDevices)) * 100),
             drawingId: position.drawingId,
             pageNumber: position.pageNumber,
+            reason: position.reason,
           })),
         ]
       : [];

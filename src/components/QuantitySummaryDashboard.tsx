@@ -819,13 +819,18 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
             </span>
             <ul className="text-[11px] text-slate-300 space-y-1 font-mono">
               {[...installationPlan.hubPositions, ...installationPlan.accessPoints].map(position => (
-                <li key={position.label}>
-                  {position.label}: x {position.x}, y {position.y} (page units) — reach {position.radiusMeters} m
-                  ({position.wallType} × {position.wallFactor}), expected coverage{' '}
-                  {position.coveragePercent}% of the devices
-                  {'coversDevices' in position && Number(position.coversDevices) > 0
-                    ? `, about ${Number(position.coversDevices)} device(s)`
-                    : ''}
+                <li key={position.label} className="space-y-0.5">
+                  <span className="block">
+                    {position.label}: x {position.x}, y {position.y} (page units) — reach {position.radiusMeters} m
+                    ({position.wallType} × {position.wallFactor}), expected coverage{' '}
+                    {position.coveragePercent}% of the devices
+                    {'coversDevices' in position && Number(position.coversDevices) > 0
+                      ? `, about ${Number(position.coversDevices)} device(s)`
+                      : ''}
+                  </span>
+                  {position.reason ? (
+                    <span className="block text-[10px] text-slate-400 font-sans">Why here: {position.reason}</span>
+                  ) : null}
                 </li>
               ))}
             </ul>
