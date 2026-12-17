@@ -211,6 +211,15 @@ export function extractVectorSymbols(
     const r = circle.r;
     if (r < diagonal * 0.001 || r > diagonal * 0.004) continue;
     if (frames.some(f => circle.cx > f.x0 && circle.cx < f.x1 && circle.cy > f.y0 && circle.cy < f.y1)) continue;
+    // On this sheet the switch glyph is an empty ring. A hatched disc (the socket outlet symbol)
+    // carries short strokes inside the ring, and the filled discs are cameras and speakers.
+    if (circle.filled) continue;
+    const inside = strokes.filter(t => {
+      const mx = (t.a[0] + t.b[0]) / 2;
+      const my = (t.a[1] + t.b[1]) / 2;
+      return Math.hypot(mx - circle.cx, my - circle.cy) < r * 0.85;
+    });
+    if (inside.length >= 2) continue;
 
     // A switch glyph is a circle with one or more stems, and each stem carries a comb of short
     // parallel ticks across its outer end. Per the drawing's own rule: each comb is one physical
@@ -228,30 +237,51 @@ export function extractVectorSymbols(
       const dB = Math.hypot(stem.b[0] - circle.cx, stem.b[1] - circle.cy);
       const nearEnd = Math.min(dA, dB);
       const farEnd = Math.max(dA, dB);
-      if (nearEnd > r * 2.4 || farEnd > r * 9 || farEnd < r * 1.6) continue;
+      if (nearEnd > r * 2.4 || farEnd > r * 9 || farEnd < r * 3) continue;
 
       const ang = Math.atan2((stem.a[1] + stem.b[1]) / 2 - circle.cy, (stem.a[0] + stem.b[0]) / 2 - circle.cx);
       const cos = Math.cos(ang);
       const sin = Math.sin(ang);
 
-      let ticks = 0;
+      // A comb is a set of ticks that are short, perpendicular to the stem, and sit together at the
+      // stem's far end. Counting them where they cluster is what keeps a dashed ceiling line or a
+      // piece of furniture detail from being read as a comb.
+      // Collect the perpendicular strokes at the stem's far end, then keep only those that are
+      // evenly spaced with their neighbours: a real comb is a regular series, while a wall or a
+      // dash line that happens to cross the stem is not part of the series.
+      const cands: { along: number; len: number }[] = [];
       for (const t of strokes) {
         if (t === stem) continue;
-        if (Math.abs(Math.sin(t.ang - ang)) < 0.8) continue;   // not across the stem
+        if (Math.abs(Math.sin(t.ang - ang)) < 0.85) continue;
         const mx = (t.a[0] + t.b[0]) / 2;
         const my = (t.a[1] + t.b[1]) / 2;
         const along = (mx - circle.cx) * cos + (my - circle.cy) * sin;
         const lateral = -(mx - circle.cx) * sin + (my - circle.cy) * cos;
-        // The ticks of a comb sit together at the stem's far end. A dashed ceiling line crossing
-        // the glyph also gives perpendicular strokes, but they run along the whole stem, so
-        // requiring the ticks to cluster at the end is what separates a comb from a dash line.
-        if (along < farEnd - r * 2.5 || along > farEnd + r * 1.5) continue;
-        if (Math.abs(lateral) > r * 1.8) continue;
-        if (t.len < r * 0.7 || t.len > r * 5) continue;
-        ticks += 1;
+        if (along < farEnd - r * 3 || along > farEnd + r * 1.5) continue;
+        if (Math.abs(lateral) > r * 1.6) continue;
+        if (t.len < r * 0.8 || t.len > r * 3.2) continue;
+        cands.push({ along, len: t.len });
       }
+      // A comb is a regular series: every stroke the same length, every gap the same, measured
+      // against the glyph radius (this drawing: length 1.66-1.7 r, gap 0.67-0.7 r). Hatched
+      // strokes inside a socket, doubled wall lines and arc fragments fall outside those windows.
+      const series = cands.filter(c => c.len >= r * 1.6 && c.len <= r * 1.85);
+      series.sort((a, b) => a.along - b.along);
+      let ticks = 0;
+      let run = series.length > 0 ? 1 : 0;
+      let best = run;
+      for (let i = 1; i < series.length; i++) {
+        const gap = series[i].along - series[i - 1].along;
+        if (gap >= r * 0.55 && gap <= r * 0.85) {
+          run += 1;
+          best = Math.max(best, run);
+        } else {
+          run = 1;
+        }
+      }
+      ticks = best;
       if (ticks < 2) continue;                                  // a comb needs at least two ticks
-      if (found.some(f => Math.abs(Math.sin(f.ang - ang)) < 0.25)) continue;
+      if (found.some(f => Math.abs(Math.sin(f.ang - ang)) < 0.42)) continue;
       found.push({ ang, ticks: Math.min(ticks, 4) });
     }
 
