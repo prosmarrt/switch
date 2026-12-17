@@ -31,6 +31,7 @@ import { ProSmartLogo } from './ProSmartLogo';
 import { calculateStorageSizeKb } from '../services/storage';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES } from '../services/smartHardwareConfig';
 import { ConfirmModal } from './ConfirmModal';
+import { withoutDuplicateSheets } from '../utils/sheetIdentity';
 
 interface HeaderProps {
   currentProject: Project;
@@ -78,6 +79,11 @@ export const Header: React.FC<HeaderProps> = ({
   const [projectToDeleteId, setProjectToDeleteId] = useState<string | null>(null);
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // The badge counts the sheets once: a plan uploaded twice is one plan.
+  const uniqueDetectionCount = withoutDuplicateSheets(
+    currentProject.detections,
+    currentProject.drawings
+  ).length;
   const activeProtocol = currentProject.defaultProtocol || 'zigbee';
   const activeHardware = currentProject.defaultSwitchHardwareType || 'touch_push';
 
@@ -475,9 +481,9 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
             <span>Device Review</span>
-            {currentProject.detections.length > 0 && (
+            {uniqueDetectionCount > 0 && (
               <span className="text-[10px] px-1.5 py-0.2 bg-slate-800 text-slate-300 rounded font-mono tabular-nums">
-                {currentProject.detections.length}
+                {uniqueDetectionCount}
               </span>
             )}
           </button>
