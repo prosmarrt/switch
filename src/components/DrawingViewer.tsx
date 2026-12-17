@@ -901,18 +901,18 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     the cloud is what a gateway screwed into a wall box actually delivers, not a
                     ceiling-mounted one. */}
                 <radialGradient id="rfStrongGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#22c55e" stopOpacity={0.55 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#22c55e" stopOpacity={0.35 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#22c55e" stopOpacity={0.75 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="70%" stopColor="#22c55e" stopOpacity={0.6 * project.zigbeeConfig.heatwaveIntensity} />
                   <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
                 </radialGradient>
                 <radialGradient id="rfGoodGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#eab308" stopOpacity={0.5 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#eab308" stopOpacity={0.28 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#eab308" stopOpacity={0.7 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="70%" stopColor="#eab308" stopOpacity={0.5 * project.zigbeeConfig.heatwaveIntensity} />
                   <stop offset="100%" stopColor="#eab308" stopOpacity="0" />
                 </radialGradient>
                 <radialGradient id="rfWeakGrad" cx="50%" cy="50%" r="50%">
-                  <stop offset="0%" stopColor="#f97316" stopOpacity={0.45 * project.zigbeeConfig.heatwaveIntensity} />
-                  <stop offset="70%" stopColor="#f97316" stopOpacity={0.22 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="0%" stopColor="#f97316" stopOpacity={0.6 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="70%" stopColor="#f97316" stopOpacity={0.38 * project.zigbeeConfig.heatwaveIntensity} />
                   <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
                 </radialGradient>
 
@@ -943,7 +943,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
 
               {/* 1. RF HEATWAVE CONTINUOUS COVERAGE BLOOM */}
               {project.zigbeeConfig.showHeatwave && (
-                <g className="mix-blend-screen">
+                <g className="mix-blend-multiply">
                   {/* Gateways Heatwave Bloom */}
                   {pageHubs.map(hub => {
                     const r = zigbeeStatus.normalizedRadius;
@@ -1029,7 +1029,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
 
           {/* What the colours mean. The cloud is a signal-strength picture, not a measurement. */}
           {project.zigbeeConfig.showHeatwave && pageHubs.length > 0 && (
-            <div className="absolute bottom-2 left-2 z-30 rounded-lg bg-slate-900/85 border border-slate-700 px-2.5 py-2 text-[10px] text-slate-200 space-y-1 pointer-events-none">
+            <div className="absolute top-2 right-2 z-30 rounded-lg bg-slate-900/85 border border-slate-700 px-2.5 py-2 text-[10px] text-slate-200 space-y-1 pointer-events-none">
               <div className="flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> strong (inside half the reach)
               </div>
