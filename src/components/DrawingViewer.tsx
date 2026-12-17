@@ -362,6 +362,26 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     return { badgeBg, label, strokeLabel };
   };
 
+  // How many devices this gateway reaches on its own, from where it sits. This is the number that
+  // moves when the gateway is dragged: the mesh number stays high because the mains switches relay
+  // for each other, so it cannot answer "how good is this spot".
+  const directCoverageForHub = (hub: ZigbeeHub): { covered: number; total: number } => {
+    const metresPerUnit = Math.max(0.001, (project.zigbeeConfig.drawingScaleWidthMeters || 25) / 1000);
+    const drawing = project.drawings.find(d => d.id === hub.drawingId);
+    const aspect =
+      drawing?.coordinateAspect ||
+      (drawing?.imageWidth && drawing?.imageHeight ? drawing.imageHeight / drawing.imageWidth : 1);
+    const reach = zigbeeStatus.effectiveRadiusMeters;
+    const onPage = pageDetections.filter(d => d.x !== null && d.y !== null);
+    let covered = 0;
+    for (const device of onPage) {
+      const dx = ((device.x as number) - hub.x) * metresPerUnit;
+      const dy = ((device.y as number) - hub.y) * metresPerUnit * aspect;
+      if (Math.hypot(dx, dy) <= reach) covered += 1;
+    }
+    return { covered, total: onPage.length };
+  };
+
   // Handle clicking on canvas to place device, hub, or an unplaced marker
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1089,6 +1109,22 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               <div className="relative flex items-center justify-center w-8 h-8 rounded-lg bg-purple-600 border-2 border-white shadow-lg text-white font-bold text-[10px] hover:scale-125 transition-transform">
                 <Radio className="w-4 h-4 animate-pulse" />
               </div>
+
+              {(() => {
+                const { covered, total } = directCoverageForHub(hub);
+                const dead = total - covered;
+                return (
+                  <div
+                    className={`absolute left-1/2 -translate-x-1/2 top-full mt-0.5 whitespace-nowrap rounded px-1.5 py-0.5 text-[9px] font-bold border ${
+                      dead === 0
+                        ? 'bg-emerald-600/90 border-emerald-300 text-white'
+                        : 'bg-rose-600/90 border-rose-300 text-white'
+                    }`}
+                  >
+                    {covered}/{total} direct{dead > 0 ? ` · ${dead} dead` : ''}
+                  </div>
+                );
+              })()}
 
               {/* Tooltip */}
               <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:flex flex-col items-center bg-slate-900 border border-purple-500/60 text-slate-100 text-xs px-2.5 py-1.5 rounded-lg shadow-2xl whitespace-nowrap pointer-events-auto">
