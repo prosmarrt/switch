@@ -182,3 +182,25 @@ report) and its BOM carries `PS-KNX-IP1` (bus panel + IP interface), never a Zig
   nothing is counted and the card says so.
 - **1-gang switches are not counted** by the vector reader: a single tick cannot be told apart
   from a wall line on the sheets seen so far.
+
+## Where the gateway and the access points go
+
+`src/utils/placementAdvisor.ts` proposes the positions itself; nothing has to be drawn on the
+sheet. What it uses, and what is printed next to each point as its reason:
+
+| Input | Where it comes from |
+| --- | --- |
+| Device positions | the counted switches, in the page's 0..1000 space |
+| Walls | the DXF's own lines and polylines longer than 5% of the sheet, stored on the drawing as `wallSegments` |
+| Loss per wall | 7 dB concrete/brick, 3 dB drywall, 4 dB open layout; the two faces of one wall merge into one crossing |
+| In-wall mounting | the gateway or access point sits in a wall box: reach × 0.85 (mesh) or × 0.80 (Wi-Fi) on top of the wall-type factor |
+| Mesh coverage | a path to the coordinator through mains-powered repeaters, not "some router is nearby" |
+
+The search keeps points inside the devices' own footprint and inside the wall outline, prefers the
+most devices covered, then the most margin to the furthest device, then the fewest walls crossed
+(a coordinator in the middle of the flat), then the nearest on average. It adds points for the
+devices the first one cannot reach, up to four per page.
+
+**Not read:** wall thickness (a wall is one loss, not one per centimetre) and room names, so a
+point can land in a bathroom or a riser; the installer slides it to the nearest corridor that keeps
+the coverage. All distances come from `drawingScaleWidthMeters`, which the user sets.
