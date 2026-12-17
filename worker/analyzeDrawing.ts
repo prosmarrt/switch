@@ -349,7 +349,7 @@ THE PROJECT SYMBOL LEGEND
 FOR EACH SYMBOL RETURN
 - cell: the grid cell that contains it, letter and number (for example "D4"). Required.
 - category: light_switch, dimmer, double_dimmer, light_socket, floor_light_socket, shutter, ac, gateway, or unknown.
-- ticks: how many parallel strokes the symbol shows (1 to 4), or null when there are none or you cannot tell. Shutters, AC and gateways have no ticks.
+- ticks: how many parallel strokes the symbol shows (1 to 4), or null when there are none or you cannot tell. Shutters, AC and gateways have no ticks. The strokes are only a few pixels long on a scanned sheet: when you cannot see them clearly, answer null, and never answer 1 just because you see a single stroke or cannot count them. A wrong 1 turns a 3-gang switch into a 1-gang switch and the gang total comes out a third of the truth.
 - filled: true when the circle is solid, false when it is hollow, null when the symbol has no circle.
 - room: the room name printed on the sheet for that cell (for example "Master Bedroom"), copied as written. Use "Unassigned" when the sheet does not name the room around that cell. Never invent a room name.
 
