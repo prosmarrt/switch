@@ -188,6 +188,9 @@ function segmentsCross(p1: Point, p2: Point, q1: [number, number], q2: [number, 
  * A wall on a plan is two parallel lines (its two faces), so a straight path crosses it twice a few
  * centimetres apart. Crossings closer together than WALL_FACE_MERGE along the path count as one.
  */
+/** Extra loss through a closed door or a partition into a small room, in dB. */
+const DOOR_LOSS_DB = 6;
+
 const WALL_FACE_MERGE = 0.35; // metres between the two faces of the same wall
 
 function wallsBetween(
@@ -654,7 +657,13 @@ export function buildPlacementRecommendation(
       group.devices.forEach((device, index) => {
         const effective = result.metres[index];
         sumMeters += Number.isFinite(effective) ? effective : radius * 2;
-        const loss = walls.length > 0 ? wallsBetween(point, device as Point, walls, wallKey).lossDb : 0;
+        // A device inside a small closed room sits behind a door: the signal pays for the doorway
+        // on top of the walls it crosses, so a bathroom switch is not treated like one in a corridor.
+        const inSmallRoom =
+          walls.length > 0 && smallRoomSpanMetres(device as Point, walls, metersPerUnit, verticalScale) < 3.2;
+        const loss =
+          (walls.length > 0 ? wallsBetween(point, device as Point, walls, wallKey).lossDb : 0) +
+          (inSmallRoom ? DOOR_LOSS_DB : 0);
         const allowed = walls.length > 0 ? reachAfterWalls(radius, loss) : radius;
         const direct = effective <= allowed;
         if (result.covered[index]) {
@@ -740,13 +749,43 @@ export function buildPlacementRecommendation(
           )
         : 0;
 
+    // If the best point sits inside a small closed cell (a bathroom, a store, a shaft), move it out
+    // to the nearest larger space that touches it instead of leaving the gateway in there: a
+    // coordinator belongs in a corridor or a room, not behind a bathroom door.
+    let chosenPoint = best.point;
+    if (walls.length > 0 && smallRoomSpanMetres(chosenPoint, walls, metersPerUnit, verticalScale) < 3.2) {
+      const stepUnits = Math.max(4, Math.round(0.5 / Math.max(metersPerUnit, 0.0001)));
+      let pushed: Point | null = null;
+      for (let step = 1; step <= 14 && !pushed; step += 1) {
+        for (let i = 0; i < 16; i += 1) {
+          const angle = (i * Math.PI) / 8;
+          const candidate: Point = {
+            x: chosenPoint.x + Math.cos(angle) * step * stepUnits,
+            y: chosenPoint.y + Math.sin(angle) * step * stepUnits,
+          };
+          if (!inFootprint(candidate)) continue;
+          if (!insideEnvelope(candidate, walls)) continue;
+          if (smallRoomSpanMetres(candidate, walls, metersPerUnit, verticalScale) < 4) continue;
+          pushed = candidate;
+          break;
+        }
+      }
+      if (pushed) chosenPoint = pushed;
+    }
+    const movedOutOfSmallRoom =
+      chosenPoint.x !== best.point.x || chosenPoint.y !== best.point.y;
+    const pushedCoverage = movedOutOfSmallRoom
+      ? coverageFrom([chosenPoint], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey)
+      : null;
+    const pushedCovered = pushedCoverage ? pushedCoverage.coveredCount : best.coveredCount;
+
     const position: PlacementPosition = {
       drawingId: group.drawingId,
       drawingName: drawingName(group.drawingId),
       pageNumber: group.pageNumber,
-      x: best.point.x,
-      y: best.point.y,
-      devicesCovered: best.coveredCount,
+      x: chosenPoint.x,
+      y: chosenPoint.y,
+      devicesCovered: pushedCovered,
       totalDevices: group.devices.length,
       worstCaseMeters: Math.round(best.worstMeters * 10) / 10,
       marginMeters: Math.round((radius - best.worstMeters) * 10) / 10,
@@ -754,6 +793,9 @@ export function buildPlacementRecommendation(
       hoppedDevices: best.hoppedCount ?? 0,
       hoppedFurthestMeters: (best.hoppedCount ?? 0) > 0 ? Math.round((best.hoppedFurthest ?? 0) * 10) / 10 : null,
       reason:
+        (movedOutOfSmallRoom
+          ? `The best spot was inside a small closed room (a bathroom, a store or a shaft), so the point was moved out to the nearest larger space: it now covers ${pushedCovered} of ${group.devices.length}. `
+          : '') +
         `${best.directCount ?? best.coveredCount} of ${group.devices.length} device(s) reach the coordinator directly inside the ${radius.toFixed(1)} m in-wall reach` +
         ((best.directCount ?? 0) > 0
           ? `; the furthest of them is ${best.worstMeters.toFixed(1)} m away, leaving ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin.`
