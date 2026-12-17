@@ -257,10 +257,19 @@ function clearanceMetres(point: Point, walls: WallSegment[], metresPerUnit: numb
   return Number.isFinite(nearest) ? nearest * metresPerUnit : Infinity;
 }
 
+/**
+ * A plan's text layer also carries the legend ("SINGLE SOCKET OUTLET", "AT HEIGHT 30 cm", "FB"), and
+ * naming a room after one of those reads as nonsense, so only text that can be a room name is used.
+ */
+const NOT_A_ROOM_NAME =
+  /(outlet|height|legend|socket|camera|speaker|floor box|board|thermostat|intercom|module|f\.f\.l|^fb$|^wp$|^tv$|^data$|^notes$|^scale$|^sheet$)/i;
+
 function roomAt(point: Point, labels: { text: string; x: number; y: number }[]) {
   let best: { text: string; x: number; y: number } | null = null;
   let bestDistance = Infinity;
   for (const label of labels) {
+    if (label.text.trim().length < 4) continue;
+    if (NOT_A_ROOM_NAME.test(label.text)) continue;
     const distance = Math.hypot(label.x - point.x, label.y - point.y);
     if (distance < bestDistance) {
       bestDistance = distance;
