@@ -230,6 +230,8 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           imageWidth: dxfResult.pages[0]?.width,
           imageHeight: dxfResult.pages[0]?.height,
           coordinateAspect: dxfResult.coordinateAspect,
+          wallSegments: dxfResult.wallSegments,
+          roomLabels: dxfResult.roomLabels,
           layers: dxfResult.layers,
           activeLayers: dxfResult.layers,
           uploadedAt: Date.now(),
