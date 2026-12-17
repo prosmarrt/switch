@@ -282,6 +282,8 @@ export interface FloorBreakdownRow {
   floorName: string;
   level: number;
   drawingCount: number;
+  /** The drawings assigned to this floor, by name: the report names them instead of counting them. */
+  drawingNames: string[];
   oneGang: number;
   twoGang: number;
   threeGang: number;

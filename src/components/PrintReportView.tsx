@@ -234,7 +234,11 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
                 <td className="p-1.5 text-left font-sans font-semibold">
                   {row.level >= 0 ? `L${row.level}` : `B${Math.abs(row.level)}`} - {row.floorName}
                 </td>
-                <td className="p-1.5 font-sans">{row.drawingCount}</td>
+                <td className="p-1.5 font-sans text-[10px] leading-tight">
+                  {row.drawingNames && row.drawingNames.length > 0
+                    ? row.drawingNames.join(', ')
+                    : 'no drawing assigned'}
+                </td>
                 <td className="p-1.5">{row.oneGang || '—'}</td>
                 <td className="p-1.5">{row.twoGang || '—'}</td>
                 <td className="p-1.5">{row.threeGang || '—'}</td>
@@ -251,7 +255,9 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
           <tfoot>
             <tr className="bg-slate-100 font-bold border-t-2 border-slate-400 text-center font-mono">
               <td className="p-1.5 text-left font-sans">BUILDING GRAND TOTAL</td>
-              <td className="p-1.5 font-sans">{floorRows.reduce((a, r) => a + r.drawingCount, 0)}</td>
+              <td className="p-1.5 font-sans">
+                {floorRows.reduce((a, r) => a + (r.drawingNames?.length ?? r.drawingCount), 0)} drawing(s)
+              </td>
               <td className="p-1.5">{floorRows.reduce((a, r) => a + r.oneGang, 0)}</td>
               <td className="p-1.5">{floorRows.reduce((a, r) => a + r.twoGang, 0)}</td>
               <td className="p-1.5">{floorRows.reduce((a, r) => a + r.threeGang, 0)}</td>

@@ -897,7 +897,10 @@ export function buildPlacementRecommendation(
     effectiveRadiusMeters: Math.round(radius * 10) / 10,
     hubsPlaced: coordinatorSet.coordinatorCount,
     detectedGatewayCount: coordinatorSet.detectedGatewayCount,
-    hubsNeeded,
+    // What the app actually puts on the plan: the best position plus every extra position that
+    // adds coverage, one per page that needs its own coordinator. Counting only capacity here is
+    // what made this screen say "1 needed" while the bill of materials listed three gateways.
+    hubsNeeded: Math.max(hubsNeeded, 1 + extraPositions.length),
     devicesPerHub,
     currentCoveragePercent,
     recommendedCoveragePercent: recommendedCoverage,

@@ -289,7 +289,45 @@ export function calculateZigbeeMeshStatus(
 ) {
   const { indoorRadiusMeters, wallType, drawingScaleWidthMeters } = config;
   const coordinators = collectCoordinatorHubs(detections, config.hubs);
-  const hubs = coordinators.effectiveHubs;
+
+  // A page that carries devices but no coordinator is not "0% covered": the app already works out
+  // the position it would put there, so coverage is reported for that position and labelled as
+  // suggested. Without this the mesh screen said 0% while the bill of materials listed three
+  // gateways for the same project.
+  const pagesWithCoordinator = new Set(
+    coordinators.effectiveHubs.map(hub => `${hub.drawingId}:${hub.pageNumber || 1}`)
+  );
+  const devicesByPage = new Map<string, DeviceDetection[]>();
+  for (const device of detections) {
+    if (device.x === null || device.y === null) continue;
+    const key = `${device.drawingId}:${device.pageNumber || 1}`;
+    const list = devicesByPage.get(key);
+    if (list) list.push(device);
+    else devicesByPage.set(key, [device]);
+  }
+  const suggestedHubs: ZigbeeHub[] = [];
+  for (const [key, group] of devicesByPage) {
+    if (pagesWithCoordinator.has(key)) continue;
+    const separator = key.lastIndexOf(':');
+    const drawingId = key.slice(0, separator);
+    const pageNumber = Number(key.slice(separator + 1)) || 1;
+    // The middle of the devices on that page: the same starting point the placement model uses.
+    const x = Math.round(group.reduce((sum, d) => sum + (d.x as number), 0) / group.length);
+    const y = Math.round(group.reduce((sum, d) => sum + (d.y as number), 0) / group.length);
+    suggestedHubs.push({
+      id: `hub-suggested-${drawingId}-${pageNumber}`,
+      name: 'Suggested gateway position (not placed)',
+      drawingId,
+      pageNumber,
+      floorId: group[0].floorId,
+      x,
+      y,
+      model: 'Suggested by the coverage model',
+      maxChildNodes: 64,
+      ipOrLocationNotes: 'Suggested position: place it in the planner to make it real',
+    });
+  }
+  const hubs = [...coordinators.effectiveHubs, ...suggestedHubs];
 
   // Wall attenuation factor reduces effective radius
   const wallFactor =
@@ -391,7 +429,10 @@ export function calculateZigbeeMeshStatus(
   const totalDevices = detections.length;
   const coveragePercentage = totalDevices > 0 ? Math.round((inRangeCount / totalDevices) * 100) : 0;
   const maxNodesPerHub = hubs.length > 0 ? hubs[0].maxChildNodes : 100;
-  const recommendedHubs = totalDevices > 0 ? Math.max(1, Math.ceil(totalDevices / maxNodesPerHub)) : 0;
+  const recommendedHubs =
+    totalDevices > 0
+      ? Math.max(1, Math.ceil(totalDevices / maxNodesPerHub), coordinators.coordinatorCount + suggestedHubs.length)
+      : 0;
 
   return {
     evaluatedDetections,
@@ -404,6 +445,8 @@ export function calculateZigbeeMeshStatus(
     placedHubCount: coordinators.placedHubCount,
     detectedGatewayCount: coordinators.detectedGatewayCount,
     coordinatorCount: coordinators.coordinatorCount,
+    /** Coordinators that are only a suggested position so far. */
+    suggestedCoordinatorCount: suggestedHubs.length,
     effectiveHubs: hubs,
     effectiveRadiusMeters: Math.round(effectiveRadiusMeters * 10) / 10,
     normalizedRadius,
@@ -520,6 +563,7 @@ export function calculateFloorBreakdown(
       floorName: floor.name,
       level: floor.level,
       drawingCount: floorDrawings.length,
+      drawingNames: floorDrawings.map(drawing => drawing.name),
       oneGang: oneG,
       twoGang: twoG,
       threeGang: threeG,

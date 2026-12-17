@@ -221,7 +221,9 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
 
   const floorTableBody = floorRows.map(row => [
     `${row.level >= 0 ? `L${row.level}` : `B${Math.abs(row.level)}`} - ${row.floorName}`,
-    `${row.drawingCount} dwg`,
+    row.drawingNames && row.drawingNames.length > 0
+      ? row.drawingNames.join(', ')
+      : 'no drawing assigned',
     row.oneGang || '—',
     row.twoGang || '—',
     row.threeGang || '—',
@@ -236,7 +238,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   // Grand total row
   floorTableBody.push([
     'CONSOLIDATED TOTAL (ALL FLOORS)',
-    `${floorRows.reduce((a, r) => a + r.drawingCount, 0)} dwg`,
+    `${floorRows.reduce((a, r) => a + (r.drawingNames?.length ?? r.drawingCount), 0)} drawing(s)`,
     `${floorRows.reduce((a, r) => a + r.oneGang, 0)}`,
     `${floorRows.reduce((a, r) => a + r.twoGang, 0)}`,
     `${floorRows.reduce((a, r) => a + r.threeGang, 0)}`,

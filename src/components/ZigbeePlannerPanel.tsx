@@ -184,9 +184,12 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-2xl font-bold font-mono text-white tabular-nums">
-              {advice.currentCoveragePercent}%
+              {status.coveragePercentage}%
             </span>
-            <span className="text-xs text-slate-400">of devices in range</span>
+            <span className="text-xs text-slate-400">
+              of devices in range
+              {status.suggestedCoordinatorCount > 0 ? ' (with the suggested position)' : ''}
+            </span>
           </div>
           <div className="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
             <div
@@ -215,7 +218,7 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
               {advice.hubsPlaced} / {advice.hubsNeeded}
             </span>
             <span className="text-xs text-slate-400">
-              {advice.hubsPlaced} placed, {advice.hubsNeeded} needed
+              {advice.hubsPlaced} placed, {status.suggestedCoordinatorCount} suggested, {advice.hubsNeeded} needed
             </span>
           </div>
           <p className="text-[11px] text-slate-400 mt-2">
