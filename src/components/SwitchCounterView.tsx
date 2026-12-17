@@ -450,7 +450,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
               AC: {acDetections.length}
             </span>
             <span className="text-[11px] text-purple-400 font-mono">
-              Gateways: {gatewayDetections.length}
+              Gateways on plan: {gatewayDetections.length}
             </span>
             {needsReviewDetections.length > 0 && (
               <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold text-[11px]">

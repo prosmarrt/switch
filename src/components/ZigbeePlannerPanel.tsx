@@ -112,7 +112,7 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
       {/* Protocol Architecture Navigation Tabs */}
       <div className="flex items-center gap-2 p-1.5 bg-slate-900 border border-slate-800 rounded-xl overflow-x-auto">
         {[
-          { id: 'zigbee' as SmartProtocol, label: 'Zigbee 3.0 Mesh', icon: <Radio className="w-3.5 h-3.5 text-purple-400" />, sub: `${status.recommendedHubs} Gateways` },
+          { id: 'zigbee' as SmartProtocol, label: 'Zigbee 3.0 Mesh', icon: <Radio className="w-3.5 h-3.5 text-purple-400" />, sub: `${status.recommendedHubs} needed` },
           { id: 'thread' as SmartProtocol, label: 'Thread Mesh', icon: <Cpu className="w-3.5 h-3.5 text-emerald-400" />, sub: `${threadBorderRoutersRecommended} Border Routers` },
           { id: 'matter' as SmartProtocol, label: 'Matter Standard', icon: <Sparkles className="w-3.5 h-3.5 text-amber-400" />, sub: 'Multi-Admin Bridge' },
           { id: 'wifi' as SmartProtocol, label: 'Wi-Fi AP Load', icon: <Wifi className="w-3.5 h-3.5 text-blue-400" />, sub: `${wifiApRecommended} APs Recommended` },
@@ -214,7 +214,9 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             <span className="text-2xl font-bold font-mono text-white tabular-nums">
               {advice.hubsPlaced} / {advice.hubsNeeded}
             </span>
-            <span className="text-xs text-slate-400">placed vs needed</span>
+            <span className="text-xs text-slate-400">
+              {advice.hubsPlaced} placed, {advice.hubsNeeded} needed
+            </span>
           </div>
           <p className="text-[11px] text-slate-400 mt-2">
             {status.totalDevices} nodes · {advice.devicesPerHub} per {advice.usesMeshRouting ? 'gateway' : 'AP'}
