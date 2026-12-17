@@ -219,7 +219,20 @@ export function recogniseGlyphs(
 }
 
 /**
- * Measured on the user's plan (2026-12-17), no model involved:
+ * Measured on the user's plan (2026-12-17), no model involved. First pass, loose thresholds:
+ *   1346x960 : 14 accepted  -> but the crop review showed at least 3 of the 5 "twin stem" hits are
+ *              a wall-light cluster, a window sill and a sink. The number matched the reference by
+ *              coincidence, not by accuracy.
+ *   Tightening to "a real comb on one stem" (stroke length 0.35-2.2 r, stem 0.6-2.6 r):
+ *   1346x960 : 3 accepted, 1280x913 : 6 accepted — now too strict.
+ *   Upscaling the ink map 3x before measuring: 1280x913 : 9, 1346x960 : 19, hatch : 142. Upscaling
+ *   does not settle it either, so the tick geometry is ambiguous at this drawing style and size.
+ *
+ * Conclusion: threshold tuning cannot make this reliable on a 1300 px copy. Either the original
+ * file (2000 px+ long side, or the vector PDF/DXF) or a learned glyph model is needed. Do not ship
+ * this as a counting source on a screenshot.
+ *
+ * Earlier measurement, kept for the record:
  *   1346x960 copy  : 14 accepted glyphs, ticks 1x3 / 2x3 / 3x3 / 4x5, five with two stems.
  *   1280x913 copy  : 26 accepted, but 15 of them are one false family along the thick black border
  *                    band on the right edge, where the band's rounded ends read as circles.
