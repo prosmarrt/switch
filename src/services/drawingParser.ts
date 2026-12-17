@@ -4,7 +4,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import DxfParser from 'dxf-parser';
 import { DeviceDetection } from '../types';
-import { extractVectorSymbols, VectorSymbol } from '../utils/vectorPdf';
+import { extractVectorSymbols, inspectPageLinework, PageLinework, VectorSymbol } from '../utils/vectorPdf';
 
 if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -19,6 +19,8 @@ export interface ParsedDrawingResult {
     height: number;
     /** Symbols read straight from the page's linework. Empty when the page is a scan or a photo. */
     vectorSymbols?: VectorSymbol[];
+    /** Whether the page carries real linework or is a picture wrapped in a PDF. */
+    linework?: PageLinework;
   }[];
   extractedDetections?: Partial<DeviceDetection>[];
   layers?: string[];
@@ -63,9 +65,17 @@ export async function parsePdfFile(file: File): Promise<ParsedDrawingResult> {
 
       // Vector linework first: a CAD-exported page needs no model call at all.
       let vectorSymbols: VectorSymbol[] = [];
+      let linework: PageLinework = { pathOps: 0, imageOps: 0, imageOnly: false };
       try {
         const operatorList = await page.getOperatorList();
-        vectorSymbols = extractVectorSymbols(operatorList as any, viewport, pdfjsLib.OPS as any);
+        linework = inspectPageLinework(operatorList as any, pdfjsLib.OPS as any);
+        // A PDF that only wraps a picture has no linework to read, so any "symbol" found in its
+        // handful of clip paths is noise. Drop it and let the page go to the image path.
+        if (linework.imageOnly) {
+          vectorSymbols = [];
+        } else {
+          vectorSymbols = extractVectorSymbols(operatorList as any, viewport, pdfjsLib.OPS as any);
+        }
       } catch (err) {
         console.warn('[pdf] vector extraction failed, the page will go to Gemini:', err);
       }
@@ -76,6 +86,7 @@ export async function parsePdfFile(file: File): Promise<ParsedDrawingResult> {
         width: viewport.width,
         height: viewport.height,
         vectorSymbols,
+        linework,
       });
     }
   }

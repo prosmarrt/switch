@@ -128,6 +128,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
   const [analyzingDrawingId, setAnalyzingDrawingId] = useState<string | null>(null);
   const [processingStatus, setProcessingStatus] = useState<string>('');
   const [dwgNotice, setDwgNotice] = useState<string | null>(null);
+  const [bitmapPdfNotice, setBitmapPdfNotice] = useState<string | null>(null);
   const [drawingPendingDelete, setDrawingPendingDelete] = useState<DrawingFile | null>(null);
   const [queueJobs, setQueueJobs] = useState<GeminiJobSnapshot[]>([]);
   const [minGapMs, setMinGapMs] = useState<number>(geminiQueue.getMinGapMs());
@@ -152,6 +153,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
     if (!files || files.length === 0) return;
     setIsProcessing(true);
     setDwgNotice(null);
+    setBitmapPdfNotice(null);
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -163,8 +165,20 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
       try {
         if (extension === 'pdf') {
           const pdfResult = await parsePdfFile(file);
-          const firstPageSymbols = pdfResult.pages[0]?.vectorSymbols ?? [];
-          const hasVector = firstPageSymbols.length > 0;
+          const firstPage = pdfResult.pages[0];
+          const firstPageSymbols = firstPage?.vectorSymbols ?? [];
+          // A picture wrapped in a PDF is not a CAD export: no linework to read, and the page has
+          // to go through the image path instead of claiming an exact offline vector read.
+          const bitmapPdf = firstPage?.linework?.imageOnly === true;
+          const hasVector = !bitmapPdf && firstPageSymbols.length > 0;
+          if (bitmapPdf) {
+            setBitmapPdfNotice(
+              'الملف ده PDF، بس اللي جواه صورة (سكان أو سكرين شوت)، مش خطوط CAD متجهة: ' +
+                'مفيش أي خطوط يقدر البرنامج يقراها. الرسمة دي هتتحلل كصورة، والرقم هيبقى تقديري ' +
+                'مش مؤكد. لو عايز الرقم المؤكد، هات نفس الرسمة PDF متجه من AutoCAD (Plot to PDF) ' +
+                'أو ملف DXF.'
+            );
+          }
           const newDrawing: DrawingFile = {
             id: baseDrawingId,
             name: file.name,
@@ -446,6 +460,21 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
           <div className="text-xs space-y-1">
             <span className="font-bold text-purple-300 block">AutoCAD DWG Format Verified</span>
             <p className="text-slate-300 leading-relaxed">{dwgNotice}</p>
+          </div>
+        </div>
+      )}
+
+      {/* A PDF that only wraps a picture: say so plainly instead of pretending it is linework */}
+      {bitmapPdfNotice && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+          <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1">
+            <span className="font-bold text-amber-300 block">
+              PDF فيه صورة، مش خطوط متجهة · PDF holds a picture, not vector linework
+            </span>
+            <p className="text-slate-300 leading-relaxed" dir="rtl">
+              {bitmapPdfNotice}
+            </p>
           </div>
         </div>
       )}

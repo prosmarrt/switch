@@ -177,3 +177,50 @@ export function vectorSymbolsToDetections(
       isZigbeeRouter: false,
     }));
 }
+
+/**
+ * What a PDF page is actually made of.
+ *
+ * A CAD export is linework: hundreds or thousands of path operations and no bitmap. A drawing that
+ * someone opened in Preview and re-saved as PDF is one photograph with a handful of clip paths
+ * around it. The difference matters because only real linework can give an exact count, and the
+ * app must not label a picture "PDF vector · offline".
+ */
+export interface PageLinework {
+  /** constructPath operations: every stroke, fill and outline the page draws itself. */
+  pathOps: number;
+  /** Embedded bitmaps painted onto the page. */
+  imageOps: number;
+  /** True when the page is a picture wrapped in a PDF: a bitmap and almost no linework. */
+  imageOnly: boolean;
+}
+
+/** A CAD sheet this size draws hundreds of paths; a wrapped screenshot draws a few clip rectangles. */
+const VECTOR_PATH_FLOOR = 40;
+
+export function inspectPageLinework(
+  operatorList: { fnArray: number[] },
+  ops: Record<string, number | undefined>
+): PageLinework {
+  let pathOps = 0;
+  let imageOps = 0;
+  const imageFns = [
+    ops.paintImageXObject,
+    ops.paintInlineImageXObject,
+    ops.paintImageMaskXObject,
+    ops.paintImageXObjectRepeat,
+    ops.paintImageMaskXObjectRepeat,
+    ops.paintSolidColorImageMask,
+  ].filter((v): v is number => typeof v === 'number');
+
+  for (const fn of operatorList.fnArray) {
+    if (fn === ops.constructPath) pathOps += 1;
+    else if (imageFns.includes(fn)) imageOps += 1;
+  }
+
+  return {
+    pathOps,
+    imageOps,
+    imageOnly: imageOps >= 1 && pathOps < VECTOR_PATH_FLOOR,
+  };
+}
