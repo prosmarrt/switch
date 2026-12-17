@@ -42,10 +42,16 @@ export interface PlacementPosition {
   y: number;
   devicesCovered: number;
   totalDevices: number;
-  /** Distance to the furthest device it still covers, in metres. Null when nothing is covered. */
+  /** Furthest device that reaches the coordinator directly, in metres. */
   worstCaseMeters?: number | null;
-  /** How much reach is left at that furthest device: the number that decides if it holds. */
+  /** Reach left at that furthest direct device: the number that decides if it holds. */
   marginMeters?: number | null;
+  /** How many devices reach the coordinator directly, inside the in-wall reach. */
+  directDevices?: number;
+  /** How many only reach it through a mains-powered switch acting as a repeater. */
+  hoppedDevices?: number;
+  /** Furthest straight-line distance among the devices that need a repeater. */
+  hoppedFurthestMeters?: number | null;
   /** Plain sentence saying why this point was chosen, printed next to the marker. */
   reason?: string;
 }
@@ -551,6 +557,9 @@ export function buildPlacementRecommendation(
       totalLossDb: number;
       circulation?: number;
       clearance?: number;
+      directCount?: number;
+      hoppedCount?: number;
+      hoppedFurthest?: number;
     } | null = null;
 
     // Keep the search on the plan itself: a point outside the devices' own footprint is outside the
@@ -580,11 +589,25 @@ export function buildPlacementRecommendation(
       let worstMeters = 0;
       let sumMeters = 0;
       let totalLossDb = 0;
+      let directCount = 0;
+      let hoppedCount = 0;
+      let hoppedFurthest = 0;
       group.devices.forEach((device, index) => {
         const effective = result.metres[index];
         sumMeters += Number.isFinite(effective) ? effective : radius * 2;
-        if (result.covered[index] && effective > worstMeters) worstMeters = effective;
-        if (walls.length > 0) totalLossDb += wallsBetween(point, device as Point, walls, wallKey).lossDb;
+        const loss = walls.length > 0 ? wallsBetween(point, device as Point, walls, wallKey).lossDb : 0;
+        const allowed = walls.length > 0 ? reachAfterWalls(radius, loss) : radius;
+        const direct = effective <= allowed;
+        if (result.covered[index]) {
+          if (direct) {
+            directCount += 1;
+            if (effective > worstMeters) worstMeters = effective;
+          } else {
+            hoppedCount += 1;
+            if (effective > hoppedFurthest) hoppedFurthest = effective;
+          }
+        }
+        if (walls.length > 0) totalLossDb += loss;
       });
       const averageMeters = sumMeters / Math.max(1, group.devices.length);
 
@@ -626,6 +649,9 @@ export function buildPlacementRecommendation(
           totalLossDb,
           circulation,
           clearance,
+          directCount,
+          hoppedCount,
+          hoppedFurthest,
         };
       }
     }
@@ -660,9 +686,17 @@ export function buildPlacementRecommendation(
       totalDevices: group.devices.length,
       worstCaseMeters: Math.round(best.worstMeters * 10) / 10,
       marginMeters: Math.round((radius - best.worstMeters) * 10) / 10,
+      directDevices: best.directCount ?? best.coveredCount,
+      hoppedDevices: best.hoppedCount ?? 0,
+      hoppedFurthestMeters: (best.hoppedCount ?? 0) > 0 ? Math.round((best.hoppedFurthest ?? 0) * 10) / 10 : null,
       reason:
-        `${best.coveredCount} of ${group.devices.length} device(s) fall inside the ${radius.toFixed(1)} m in-wall reach. ` +
-        `The furthest one it still covers is ${best.worstMeters.toFixed(1)} m away, so ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin is left.` +
+        `${best.directCount ?? best.coveredCount} of ${group.devices.length} device(s) reach the coordinator directly inside the ${radius.toFixed(1)} m in-wall reach` +
+        ((best.directCount ?? 0) > 0
+          ? `; the furthest of them is ${best.worstMeters.toFixed(1)} m away, leaving ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin.`
+          : '.') +
+        ((best.hoppedCount ?? 0) > 0
+          ? ` ${best.hoppedCount} more only reach it through a mains-powered switch acting as a repeater (the furthest of those is ${(best.hoppedFurthest ?? 0).toFixed(1)} m away in a straight line), so treat those as likely, not proven.`
+          : '') +
         (walls.length > 0
           ? ` The signals to them cross ${wallsCrossed} wall line(s) in total, ${WALL_LOSS_DB[wallKey] ?? 7} dB each.`
           : ' Walls could not be read from this drawing, so the wall type is applied as one blanket factor.') +
@@ -820,7 +854,12 @@ export function buildPlacementRecommendation(
 
   // A position that only just reaches its furthest device is the one that fails on site, so say
   // so instead of calling it covered.
-  if (bestPos && typeof bestPos.marginMeters === 'number' && bestPos.marginMeters < radius * 0.15) {
+  if (
+    bestPos &&
+    typeof bestPos.marginMeters === 'number' &&
+    (bestPos.directDevices ?? 0) > 0 &&
+    bestPos.marginMeters < radius * 0.15
+  ) {
     actions.push(
       `The suggested point is tight: its furthest device is ${bestPos.worstCaseMeters} m away against a ${radius.toFixed(
         1
