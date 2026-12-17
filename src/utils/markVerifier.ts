@@ -236,11 +236,24 @@ function bestCircleNear(image: InkImage, cx: number, cy: number, searchRadiusPx 
     return bestOf();
   }
 
-  // Coarse sweep of the whole cell, then a fine pass around the best coarse hit.
-  const coarse = Math.max(4, Math.round(searchRadiusPx / 3));
+  // Near the answer the sweep has to be dense: a symbol ring is only about a dozen pixels across,
+  // so a lattice with a 30-40 px step walks straight past it and the mark comes back unconfirmed.
+  // The first 40 px are searched every 2 px; the rest of the cell only coarsely, which still finds
+  // a symbol sitting at the far edge of its cell.
+  const nearLimit = Math.min(searchRadiusPx, 40);
+  for (let dy = -nearLimit; dy <= nearLimit; dy += 2) {
+    for (let dx = -nearLimit; dx <= nearLimit; dx += 2) {
+      if (dx * dx + dy * dy > nearLimit * nearLimit) continue;
+      consider(cx + dx, cy + dy);
+    }
+  }
+  const nearBest = bestOf();
+  if (nearBest) return nearBest;
+  const coarse = Math.max(8, Math.round(searchRadiusPx / 4));
   for (let dy = -searchRadiusPx; dy <= searchRadiusPx; dy += coarse) {
     for (let dx = -searchRadiusPx; dx <= searchRadiusPx; dx += coarse) {
       if (dx * dx + dy * dy > searchRadiusPx * searchRadiusPx) continue;
+      if (dx * dx + dy * dy < nearLimit * nearLimit) continue;
       consider(cx + dx, cy + dy);
     }
   }

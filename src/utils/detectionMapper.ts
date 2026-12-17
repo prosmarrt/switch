@@ -644,10 +644,10 @@ export async function analyzeDrawing(
   // radius around each answer instead of a blind sweep across a quarter of the sheet.
   const pageAspect =
     ((img.naturalWidth || img.width) || 1) / ((img.naturalHeight || img.height) || 1);
-  const gridCols = pageAspect >= 1 ? 20 : Math.max(10, Math.min(20, Math.round(20 * pageAspect)));
-  const gridRows = Math.max(8, Math.min(20, Math.round(gridCols / pageAspect)));
+  const gridCols = pageAspect >= 1 ? 24 : Math.max(12, Math.min(24, Math.round(24 * pageAspect)));
+  const gridRows = Math.max(10, Math.min(24, Math.round(gridCols / pageAspect)));
   const gridded = buildGriddedImage(img, {
-    maxLongestSide: 2800,
+    maxLongestSide: 3000,
     jpegQuality: 0.9,
     cols: gridCols,
     rows: gridRows,
