@@ -23,6 +23,7 @@ import { buildInstallationPlan } from '../utils/installationPlan';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
 import { SmartArchitectureBar } from './SmartArchitectureBar';
+import { describeCountSource } from '../utils/countSource';
 
 interface QuantitySummaryDashboardProps {
   project: Project;
@@ -50,6 +51,7 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
   onUpdateHardware,
 }) => {
   const [selectedFloorFilter, setSelectedFloorFilter] = useState<string>('all');
+  const countSource = describeCountSource(project.drawings);
   const activeProtocol = project.defaultProtocol || 'zigbee';
   const activeHardware = project.defaultSwitchHardwareType || 'touch_push';
 
@@ -264,6 +266,42 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
           </span>
         </div>
 
+        {/* Where these numbers came from. A count read from DXF blocks is confirmed; anything
+            recognised by shape is an estimate and has to say so on the same screen. */}
+        {(() => {
+          const src = countSource;
+          return (
+            <div
+              className={`mb-3 rounded-xl border p-3 text-xs flex items-start gap-3 ${
+                src.exact
+                  ? 'bg-emerald-500/10 border-emerald-500/30'
+                  : 'bg-amber-500/10 border-amber-500/30'
+              }`}
+            >
+              <span
+                className={`shrink-0 px-2 py-0.5 rounded font-bold border ${
+                  src.exact
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                }`}
+              >
+                {src.chipAr} · {src.chipEn}
+              </span>
+              <div className="space-y-1">
+                <p className="text-slate-200 leading-relaxed" dir="rtl">{src.ar}</p>
+                <p className="text-slate-400 leading-relaxed">{src.en}</p>
+                {src.detail.length > 0 && (
+                  <ul className="text-slate-400 font-mono text-[11px] space-y-0.5" dir="rtl">
+                    {src.detail.map(d => (
+                      <li key={d.path}>{d.count} × {d.ar}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          );
+        })()}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
@@ -387,7 +425,8 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                 </td>
                 <td className="py-3.5 px-4 text-right text-slate-500">—</td>
                 <td className="py-3.5 px-4 text-right text-sky-300 tabular-nums text-sm">
-                  {summary.lighting.totalGangs} confirmed gangs
+                  {summary.lighting.totalGangs}{' '}
+                  {countSource.exact ? 'confirmed gangs' : 'gangs (estimate)'}
                 </td>
                 <td className="py-3.5 px-4 text-center font-sans">
                   <span

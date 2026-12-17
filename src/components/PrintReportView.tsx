@@ -3,6 +3,7 @@ import { Project, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
+import { describeCountSource } from '../utils/countSource';
 
 interface PrintReportViewProps {
   project: Project;
@@ -12,6 +13,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
   const activeProtocol: SmartProtocol = project.defaultProtocol || 'zigbee';
   const activeHardware: SwitchHardwareType = project.defaultSwitchHardwareType || 'touch_push';
 
+  const countSource = describeCountSource(project.drawings);
   const summary = calculateDeviceSummaries(project.detections);
   const roomRows = calculateRoomBreakdown(project.detections);
   const zigbeeStatus = calculateZigbeeMeshStatus(project.detections, project.zigbeeConfig, project.drawings);
@@ -51,6 +53,26 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
         <p><strong>Smart Protocol:</strong> <span className="font-bold text-sky-800">{SMART_PROTOCOLS[activeProtocol]?.name || activeProtocol}</span></p>
         <p><strong>Switch Form Factor:</strong> <span className="font-bold text-indigo-800">{SWITCH_HARDWARE_TYPES[activeHardware]?.name || activeHardware}</span> ({SWITCH_HARDWARE_TYPES[activeHardware]?.formFactor})</p>
         <p className="col-span-2"><strong>Notes:</strong> {project.notes || 'All switches calculated by physical unit and confirmed gang count.'}</p>
+      </div>
+
+      {/* Where the numbers came from, before any of them are shown */}
+      <div
+        className={`mb-6 rounded border p-3 text-xs ${
+          countSource.exact ? 'bg-emerald-50 border-emerald-400' : 'bg-amber-50 border-amber-400'
+        }`}
+      >
+        <p className="font-black uppercase tracking-wider mb-1 text-slate-900">
+          {countSource.exact ? 'Confirmed figures · أرقام مؤكدة' : 'Estimated figures · أرقام تقديرية'}
+        </p>
+        <p className="text-slate-800" dir="rtl">{countSource.ar}</p>
+        <p className="text-slate-600 mt-1">{countSource.en}</p>
+        {countSource.detail.length > 0 && (
+          <ul className="mt-1 text-[11px] text-slate-600 list-disc list-inside" dir="rtl">
+            {countSource.detail.map(d => (
+              <li key={d.path}>{d.count} × {d.ar}</li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {/* Section 1: Summary Table */}

@@ -4,6 +4,7 @@ import { Project, DeviceDetection, SmartProtocol, SwitchHardwareType } from '../
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
 import { buildInstallationPlan } from '../utils/installationPlan';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from './smartHardwareConfig';
+import { describeCountSource } from '../utils/countSource';
 
 export async function exportProjectToPdfReport(project: Project): Promise<void> {
   const doc = new jsPDF({
@@ -35,6 +36,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   };
 
   const localDetectionCount = project.detections.filter(d => d.source === 'local').length;
+  const countSource = describeCountSource(project.drawings);
 
 
   const floorRows = calculateFloorBreakdown(
@@ -102,6 +104,28 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   doc.text(`Mount: ${SWITCH_HARDWARE_TYPES[activeHardware].formFactor.slice(0, 36)}`, margin + 94, yPos + 25.5);
 
   yPos += 33;
+
+  // Where the numbers came from, before any figure is shown. jsPDF's built-in fonts carry no
+  // Arabic glyphs, so this block is English here and Arabic on screen and in the printed report.
+  doc.setFillColor(countSource.exact ? 236 : 254, countSource.exact ? 253 : 243, countSource.exact ? 245 : 199);
+  doc.setDrawColor(countSource.exact ? 16 : 217, countSource.exact ? 185 : 119, countSource.exact ? 129 : 6);
+  doc.roundedRect(margin, yPos, pageWidth - margin * 2, 13, 2, 2, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(countSource.exact ? 6 : 146, countSource.exact ? 95 : 64, countSource.exact ? 70 : 14);
+  doc.text(countSource.exact ? 'CONFIRMED FIGURES' : 'ESTIMATED FIGURES - NOT CONFIRMED', margin + 4, yPos + 5);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(51, 65, 85);
+  doc.text(
+    countSource.detail.length > 0
+      ? 'Source: ' + countSource.detail.map(d => `${d.count} x ${d.en}`).join(' · ')
+      : countSource.en,
+    margin + 4,
+    yPos + 10,
+    { maxWidth: pageWidth - margin * 2 - 8 }
+  );
+  yPos += 17;
 
   // Section 1: Executive Consolidated Device Quantity Summary
   doc.setFont('helvetica', 'bold');
