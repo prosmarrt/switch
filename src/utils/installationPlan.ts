@@ -440,15 +440,18 @@ export function buildInstallationPlan(
     }
 
     const hubSku = getProductSkuDetails(protocol, hardware, 'gateway', 0);
+    const infraQty = architecture === 'wifi' ? accessPointCount : gatewayCount;
     boq.push({
       code: hubSku.sku,
       description: hubSku.title,
-      qty: gatewayCount,
+      qty: infraQty,
       unit: 'PCS',
       derivation:
-        `${totalUnits} device(s); ${gatewayCount} needed by ` +
-        `${architecture === 'wifi' ? 'access-point coverage of the placed devices' : 'mesh capacity and coverage'} ` +
-        `(capacity rule ${placement.devicesPerHub}/unit, coverage ${placement.recommendedCoveragePercent}%)`,
+        architecture === 'wifi'
+          ? `${totalUnits} device(s); ${infraQty} access point(s) from the coverage maths ` +
+            `(capacity rule ${placement.devicesPerHub} device(s) per AP, best single point covers ${placement.recommendedCoveragePercent}%)`
+          : `${totalUnits} device(s); ${infraQty} needed by mesh capacity and coverage ` +
+            `(capacity rule ${placement.devicesPerHub}/unit, coverage ${placement.recommendedCoveragePercent}%)`,
     });
   }
 
