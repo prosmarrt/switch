@@ -17,8 +17,13 @@ export interface VectorSymbol {
   x: number;
   y: number;
   radius: number;
+  /** Total ticks across every comb: the gang count of the symbol. */
   ticks: number;
-  /** True when the glyph is a circle with a bare stem: the one-gang shape, flagged for review. */
+  /** Ticks on each comb, one entry per comb. A comb is one physical switch. */
+  ticksPerComb: number[];
+  /** Number of combs: the number of physical switches drawn at this position. */
+  combs: number;
+  /** True when a comb is a bare stem with no ticks: the one-gang shape, flagged for review. */
   bareStem?: boolean;
   filled: boolean;
 }
@@ -187,14 +192,11 @@ export function extractVectorSymbols(
       );
     });
 
-    // A switch glyph is a stem leaving the circle with a comb of short parallel ticks across its
-    // outer end. Wall lines, dimension lines and hatching are parallel segments too, so a comb is
-    // only counted against a stem: it must be perpendicular to it, sit at its outer end, and stay
-    // in a narrow band either side of the stem axis. Counting "parallel segments near a circle"
-    // found 35-56 ticks per symbol on a real AutoCAD sheet.
-    let bestTicks = 0;
-    let bestAngle: number | null = null;
-    let bestStemEnd = 0;
+    // A switch glyph is a circle with one or more stems, and each stem carries a comb of short
+    // parallel ticks across its outer end. Per the drawing's own rule: each comb is one physical
+    // switch, and the ticks on that comb are its gangs. A symbol with two combs is two switches,
+    // not one two-way switch.
+    const found: { ang: number; ticks: number }[] = [];
     for (const stem of near) {
       const sx = (stem.a[0] + stem.b[0]) / 2;
       const sy = (stem.a[1] + stem.b[1]) / 2;
@@ -203,13 +205,20 @@ export function extractVectorSymbols(
       const sin = Math.sin(ang);
       const along = (sx - circle.cx) * cos + (sy - circle.cy) * sin;
       if (along < circle.r * 1.1 || along > circle.r * 2.6) continue;
-      // The stem has to start at the ring and stop shortly after it. A wall or dimension line that
-      // merely passes nearby has its far end much further out, and must not count as a stem.
       const dA = Math.hypot(stem.a[0] - circle.cx, stem.a[1] - circle.cy);
       const dB = Math.hypot(stem.b[0] - circle.cx, stem.b[1] - circle.cy);
       const nearEnd = Math.min(dA, dB);
       const farEnd = Math.max(dA, dB);
       if (nearEnd > circle.r * 1.9 || farEnd > circle.r * 3.6 || farEnd < circle.r * 1.6) continue;
+      // A stem points straight out of the circle, so its own line passes through the centre. A tick
+      // is offset sideways by about a radius and does not; without this a glyph's own ticks read as
+      // extra stems and one switch becomes three.
+      const vx = stem.b[0] - stem.a[0];
+      const vy = stem.b[1] - stem.a[1];
+      const vlen = Math.hypot(vx, vy) || 1;
+      const perpendicular = Math.abs((circle.cx - stem.a[0]) * vy - (circle.cy - stem.a[1]) * vx) / vlen;
+      if (perpendicular > circle.r * 0.45) continue;
+      if (found.some(f => Math.abs(Math.sin(f.ang - ang)) < 0.25)) continue;
 
       let ticks = 0;
       for (const segment of near) {
@@ -221,65 +230,74 @@ export function extractVectorSymbols(
         if (t < circle.r * 1.5 || t > circle.r * 3.1) continue;
         if (Math.abs(lateral) > circle.r * 1.1) continue;
         if (segment.len < circle.r * 0.6 || segment.len > circle.r * 2.2) continue;
-        // A tick crosses the stem: its two ends fall on opposite sides of the stem axis.
-        const lA = -(segment.a[0] - circle.cx) * sin + (segment.a[1] - circle.cy) * cos;
-        const lB = -(segment.b[0] - circle.cx) * sin + (segment.b[1] - circle.cy) * cos;
-        if (lA * lB >= 0) continue;
         ticks += 1;
       }
       if (ticks > 4) continue;
-      if (ticks > bestTicks || (ticks === bestTicks && bestAngle === null)) {
-        bestTicks = ticks;
-        bestAngle = ang;
-        bestStemEnd = along;
-      }
+      found.push({ ang, ticks });
     }
 
     // A circle with no stem at all is not a switch: a door swing, a speaker or a camera ring.
-    if (bestAngle === null) continue;
+    if (found.length === 0) continue;
 
+    const ticksPerComb = found.map(f => (f.ticks === 0 ? 1 : f.ticks));
     symbols.push({
       x: (circle.cx / Math.max(1, viewport.width)) * 1000,
       y: (circle.cy / Math.max(1, viewport.height)) * 1000,
       radius: circle.r,
-      // A bare stem is the one-gang glyph. It is the same shape as a circle that happens to sit
-      // next to a wall line, so it is reported and flagged for review rather than trusted.
-      ticks: bestTicks === 0 ? 1 : bestTicks,
-      bareStem: bestTicks === 0,
+      ticks: ticksPerComb.reduce((a, b) => a + b, 0),
+      ticksPerComb,
+      combs: ticksPerComb.length,
+      bareStem: found.some(f => f.ticks === 0),
       filled: circle.filled,
     });
   }
   return symbols;
 }
 
-/** Turns the geometry into detections: a circle with at least one tick is a switch. */
+/**
+ * Turns the geometry into detections.
+ *
+ * The drawing's rule, in the user's words: each comb is one switch, and the ticks on that comb are
+ * its gang count. A symbol drawn with two combs is two physical switches, each of its own gang, not
+ * one switch with two ways. So one detection is emitted per comb.
+ */
 export function vectorSymbolsToDetections(
   symbols: VectorSymbol[],
   base: { projectId: string; drawingId: string; pageNumber: number; idPrefix?: string }
 ): Partial<DeviceDetection>[] {
-  return symbols
-    .filter(symbol => symbol.ticks >= 1 && symbol.ticks <= 4)
-    .map((symbol, index) => ({
-      id: `${base.idPrefix || 'det-vector'}-${Date.now()}-${index}`,
-      projectId: base.projectId,
-      drawingId: base.drawingId,
-      pageNumber: base.pageNumber,
-      category: 'light_switch',
-      gangCount: symbol.ticks,
-      strokeCount: symbol.ticks,
-      way: symbol.filled ? 'twoWay' : 'oneWay',
-      subType: `${symbol.ticks}-Gang ${symbol.filled ? 'Two Way ' : ''}Switch`,
-      room: 'Unknown Room',
-      x: symbol.x,
-      y: symbol.y,
-      status: 'approved',
-      source: 'cad_vector',
-      needsReview: symbol.bareStem === true,
-      notes: symbol.bareStem
-        ? 'Read from the PDF linework: a closed circle with a bare stem and no comb, which is the one-gang shape but also the shape of a circle beside a wall line. Check this one.'
-        : `Read from the PDF linework: a closed circle with ${symbol.ticks} parallel tick(s), ${symbol.filled ? 'filled' : 'hollow'}.`,
-      isZigbeeRouter: false,
-    }));
+  const out: Partial<DeviceDetection>[] = [];
+  let index = 0;
+  for (const symbol of symbols) {
+    const combs = symbol.ticksPerComb && symbol.ticksPerComb.length > 0 ? symbol.ticksPerComb : [symbol.ticks];
+    for (const ticks of combs) {
+      const gang = Math.min(4, Math.max(1, ticks));
+      out.push({
+        id: `${base.idPrefix || 'det-vector'}-${Date.now()}-${index++}`,
+        projectId: base.projectId,
+        drawingId: base.drawingId,
+        pageNumber: base.pageNumber,
+        category: 'light_switch',
+        gangCount: gang,
+        strokeCount: gang,
+        // A filled circle is the two-way drawing convention; the number of combs says nothing
+        // about one-way versus two-way.
+        way: symbol.filled ? 'twoWay' : 'oneWay',
+        subType: `${gang}-Gang ${symbol.filled ? 'Two Way ' : ''}Switch`,
+        room: 'Unknown Room',
+        x: symbol.x,
+        y: symbol.y,
+        status: 'approved',
+        source: 'cad_vector',
+        needsReview: symbol.bareStem === true,
+        notes: symbol.bareStem
+          ? 'Read from the PDF linework: a comb with no ticks, which is the one-gang shape but also the shape of a circle beside a wall line. Check this one.'
+          : `Read from the PDF linework: one comb with ${gang} tick(s), ${symbol.filled ? 'filled' : 'hollow'} circle.` +
+            (combs.length > 1 ? ` This symbol has ${combs.length} combs, so it is ${combs.length} physical switches.` : ''),
+        isZigbeeRouter: false,
+      });
+    }
+  }
+  return out;
 }
 
 /**
