@@ -598,6 +598,35 @@ export async function analyzeDrawing(
 
   const img = await loadImageElement(drawing.dataUrl);
 
+  // The offline counter is an explicit choice on the drawing card ("Read offline instead").
+  // When it is asked for it runs here and returns: no request leaves the browser, and every
+  // number it produces is labelled approximate. Until this branch existed the option was dead
+  // code, so the button still went to Gemini.
+  if (options.force === 'local') {
+    const local = runLocal(project, drawing, pageNumber, img, options.codeSettings);
+    if (local.blocked) {
+      throw new Error(
+        `Nothing was counted on ${drawing.name}: the offline counter refused the page. ` +
+          `${local.blockMessage || 'It does not read as a switch plan.'}`
+      );
+    }
+    return {
+      path: 'local',
+      detections: local.detections,
+      building: local.building,
+      unreadable: local.unreadable,
+      drawingNotes: local.drawingNotes,
+      detectedRooms: [],
+      complete: true,
+      unreadAreas: [],
+      approximate: true,
+      apiRequests: 0,
+      blocked: false,
+      localSummary: local.summary,
+      crops: local.crops,
+    };
+  }
+
   // One pass, positions only: the sheet goes up with a numbered grid drawn on a copy of it, the
   // model answers with the cell each symbol sits in, and the count comes from the marks the user
   // keeps. The model never returns a quantity, so a wrong count is a wrong mark he can delete.
