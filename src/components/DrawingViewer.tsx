@@ -896,6 +896,26 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                   <stop offset="100%" stopColor="#ef4444" stopOpacity="0" />
                 </radialGradient>
 
+                {/* Signal strength as three nested clouds: strong inside half the reach, good to
+                    80% of it, weak to the edge. The reach itself is already the in-wall figure, so
+                    the cloud is what a gateway screwed into a wall box actually delivers, not a
+                    ceiling-mounted one. */}
+                <radialGradient id="rfStrongGrad" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#22c55e" stopOpacity={0.55 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="70%" stopColor="#22c55e" stopOpacity={0.35 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
+                </radialGradient>
+                <radialGradient id="rfGoodGrad" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#eab308" stopOpacity={0.5 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="70%" stopColor="#eab308" stopOpacity={0.28 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="100%" stopColor="#eab308" stopOpacity="0" />
+                </radialGradient>
+                <radialGradient id="rfWeakGrad" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="#f97316" stopOpacity={0.45 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="70%" stopColor="#f97316" stopOpacity={0.22 * project.zigbeeConfig.heatwaveIntensity} />
+                  <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
+                </radialGradient>
+
                 <radialGradient id="routerHeatwaveGrad" cx="50%" cy="50%" r="50%">
                   <stop offset="0%" stopColor="#06b6d4" stopOpacity={0.6 * project.zigbeeConfig.heatwaveIntensity} />
                   <stop offset="35%" stopColor="#38bdf8" stopOpacity={0.4 * project.zigbeeConfig.heatwaveIntensity} />
@@ -926,15 +946,13 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 <g className="mix-blend-screen">
                   {/* Gateways Heatwave Bloom */}
                   {pageHubs.map(hub => {
-                    const r = zigbeeStatus.normalizedRadius * 1.1;
+                    const r = zigbeeStatus.normalizedRadius;
                     return (
-                      <circle
-                        key={`heatwave-hub-${hub.id}`}
-                        cx={hub.x}
-                        cy={hub.y}
-                        r={r}
-                        fill="url(#hubHeatwaveGrad)"
-                      />
+                      <g key={`heatwave-hub-${hub.id}`}>
+                        <circle cx={hub.x} cy={hub.y} r={r} fill="url(#rfWeakGrad)" />
+                        <circle cx={hub.x} cy={hub.y} r={r * 0.8} fill="url(#rfGoodGrad)" />
+                        <circle cx={hub.x} cy={hub.y} r={r * 0.5} fill="url(#rfStrongGrad)" />
+                      </g>
                     );
                   })}
 
@@ -1007,6 +1025,25 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                   );
                 })}
             </svg>
+          )}
+
+          {/* What the colours mean. The cloud is a signal-strength picture, not a measurement. */}
+          {project.zigbeeConfig.showHeatwave && pageHubs.length > 0 && (
+            <div className="absolute bottom-2 left-2 z-30 rounded-lg bg-slate-900/85 border border-slate-700 px-2.5 py-2 text-[10px] text-slate-200 space-y-1 pointer-events-none">
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> strong (inside half the reach)
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-yellow-500" /> good (to 80%)
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> weak (to the edge)
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600" /> dead zone: no gateway in reach
+              </div>
+              <div className="text-slate-400 pt-0.5">gateway mounted in a wall box, not on the ceiling</div>
+            </div>
           )}
 
           {/* Placed Zigbee Hub Markers */}
