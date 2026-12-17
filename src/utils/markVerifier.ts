@@ -158,12 +158,18 @@ function ringCoverage(image: InkImage, cx: number, cy: number, radius: number): 
   return hits / ANGLES;
 }
 
-function fitCircleAt(image: InkImage, cx: number, cy: number): CircleFit | null {
+function fitCircleAt(
+  image: InkImage,
+  cx: number,
+  cy: number,
+  maxRadiusPx = MAX_CIRCLE_RADIUS_PX,
+  minRadiusPx = MIN_CIRCLE_RADIUS_PX
+): CircleFit | null {
   // Search from the largest plausible glyph down: the true ring is the biggest radius that is
   // fully inked, and small radii are just the strokes of whatever is next to the point.
   let bestRadius = 0;
   let bestCoverage = 0;
-  for (let radius = MAX_CIRCLE_RADIUS_PX; radius >= MIN_CIRCLE_RADIUS_PX; radius -= 0.5) {
+  for (let radius = maxRadiusPx; radius >= minRadiusPx; radius -= 0.5) {
     const coverage = ringCoverage(image, cx, cy, radius);
     if (coverage >= 0.85) {
       bestCoverage = coverage;
@@ -218,10 +224,17 @@ function fitCircleAt(image: InkImage, cx: number, cy: number): CircleFit | null 
  * cell puts the point at the cell centre, so the symbol can be half a cell away; a point that came
  * with its own pixel estimate only needs a few pixels.
  */
-function bestCircleNear(image: InkImage, cx: number, cy: number, searchRadiusPx = 4): CircleFit | null {
+function bestCircleNear(
+  image: InkImage,
+  cx: number,
+  cy: number,
+  searchRadiusPx = 4,
+  maxRadiusPx = MAX_CIRCLE_RADIUS_PX,
+  minRadiusPx = MIN_CIRCLE_RADIUS_PX
+): CircleFit | null {
   const found: CircleFit[] = [];
   const consider = (x: number, y: number) => {
-    const fit = fitCircleAt(image, x, y);
+    const fit = fitCircleAt(image, x, y, maxRadiusPx, minRadiusPx);
     if (fit) found.push(fit);
   };
   const bestOf = (): CircleFit | null =>
@@ -398,4 +411,64 @@ export function nearestWallSide(image: InkImage, xPct: number, yPct: number): st
 
   // Two solid hits mean a line was found on that side; anything less is noise.
   return best.score >= 2 ? names[best.index] : 'Unassigned';
+}
+
+/**
+ * How many ticks the comb carries, read from the drawing itself.
+ *
+ * The model is asked for the tick count on a sheet that has been shrunk to a couple of thousand
+ * pixels, where three parallel strokes are two or three pixels apart; it answers 1. The count is
+ * therefore read here, from a crop of the drawing at its own resolution: find the ring, then walk
+ * a circle just outside it and count the separate runs of ink. One run is the stem, and every
+ * further run is one tick, which is how the office's legend draws 1, 2 and 3-gang switches.
+ *
+ * @param image crop ink map, in pixels
+ * @param xPct  mark position inside the crop, 0..1000
+ */
+export function countCombTicks(
+  image: InkImage,
+  xPct: number,
+  yPct: number,
+  searchRadiusPx: number,
+  maxRadiusPx = MAX_CIRCLE_RADIUS_PX,
+  minRadiusPx = MIN_CIRCLE_RADIUS_PX
+): { ticks: number | null; radiusPx: number; note: string } {
+  const cx = (xPct / 1000) * image.width;
+  const cy = (yPct / 1000) * image.height;
+  const fit = bestCircleNear(image, cx, cy, searchRadiusPx, maxRadiusPx, minRadiusPx);
+  if (!fit) return { ticks: null, radiusPx: 0, note: 'no ring found in the crop' };
+
+  const samples = 96;
+  const radius = fit.radius * 1.9;
+  const flags: boolean[] = [];
+  for (let i = 0; i < samples; i++) {
+    const theta = (i * 2 * Math.PI) / samples;
+    flags.push(inkAt(image, fit.cx + radius * Math.cos(theta), fit.cy + radius * Math.sin(theta)));
+  }
+
+  const runs: number[] = [];
+  let current = 0;
+  for (let i = 0; i < samples; i++) {
+    if (flags[i]) current += 1;
+    else if (current > 0) {
+      runs.push(current);
+      current = 0;
+    }
+  }
+  if (current > 0) runs.push(current);
+  // The scan starts anywhere on the circle: a run that wraps past the first sample is one run.
+  if (runs.length >= 2 && flags[0] && flags[samples - 1]) {
+    runs[0] += runs[runs.length - 1];
+    runs.pop();
+  }
+
+  if (runs.length === 0) return { ticks: null, radiusPx: fit.radius, note: 'the ring is closed, nothing crosses it' };
+  // One run is the stem the comb sits on; the rest are the ticks. Two ticks need three runs.
+  const ticks = Math.max(1, Math.min(4, runs.length - 1));
+  const gaps = runs.length;
+  const note = `${runs.length} run(s) of ink across the ring (${runs.join('/')} of ${samples}) -> ${ticks} tick(s)`;
+  if (gaps === 1 && fit.coverage < 0.9) {
+    return { ticks: null, radiusPx: fit.radius, note: `${note}, ring only ${Math.round(fit.coverage * 100)}% closed` };
+  }
+  return { ticks, radiusPx: fit.radius, note };
 }

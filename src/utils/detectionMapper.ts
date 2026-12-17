@@ -11,7 +11,7 @@ import { CodeCounterSettings, SwitchCounterCrop } from './switchCounterEngine';
 import { buildGriddedImage } from './gridOverlay';
 import legendDefaultUrl from '../assets/legend-default.jpg';
 import { apiRequestsSoFar } from '../services/geminiQueue';
-import { buildInkImage, nearestWallSide, verifyCandidate } from './markVerifier';
+import { buildInkImage, countCombTicks, nearestWallSide, verifyCandidate } from './markVerifier';
 import { loadImageElement, LocalScanSummary, runLocalDrawingAnalysis } from '../services/localAnalysis';
 import { geminiQueue } from '../services/geminiQueue';
 
@@ -810,6 +810,65 @@ export async function analyzeDrawing(
   } catch (err) {
     console.warn('[analyze-drawing] Verifier unavailable, keeping the model positions:', err);
   }
+  // The comb (the tick count that gives the gang count) cannot be read on the downscaled sheet the
+  // model sees: three ticks are two or three pixels apart there. Each mark is therefore re-read
+  // from a small crop of the drawing at its own resolution, which is the number that decides the
+  // gangs. A mark whose comb cannot be read keeps its place and is flagged instead of being given
+  // a made-up gang count.
+  let ticksRead = 0;
+  let ticksMissing = 0;
+  try {
+    const nativeW = img.naturalWidth || img.width;
+    const nativeH = img.naturalHeight || img.height;
+    const cropSide = Math.max(64, Math.min(260, Math.round(nativeW * 0.022)));
+    const cropCanvas = document.createElement('canvas');
+    cropCanvas.width = cropSide;
+    cropCanvas.height = cropSide;
+    const cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true });
+    if (cropCtx) {
+      for (const det of verifiedDetections as any[]) {
+        if (det.category !== 'light_switch') continue;
+        const xp = Number(det.xPercent);
+        const yp = Number(det.yPercent);
+        if (!Number.isFinite(xp) || !Number.isFinite(yp)) continue;
+        const px = (xp / 100) * nativeW;
+        const py = (yp / 100) * nativeH;
+        const originX = Math.max(0, Math.min(nativeW - cropSide, Math.round(px - cropSide / 2)));
+        const originY = Math.max(0, Math.min(nativeH - cropSide, Math.round(py - cropSide / 2)));
+        cropCtx.fillStyle = '#ffffff';
+        cropCtx.fillRect(0, 0, cropSide, cropSide);
+        cropCtx.drawImage(img, originX, originY, cropSide, cropSide, 0, 0, cropSide, cropSide);
+        const cropInk = buildInkImage(cropCanvas, 300);
+        const comb = countCombTicks(
+          cropInk,
+          ((px - originX) / cropSide) * 1000,
+          ((py - originY) / cropSide) * 1000,
+          cropSide / 3,
+          cropSide / 4,
+          Math.max(2, cropSide / 40)
+        );
+        if (comb.ticks !== null) {
+          det.gangCount = comb.ticks;
+          det.strokeCount = comb.ticks;
+          det.notes = `${det.notes || ''} Comb read at full resolution: ${comb.note}.`.trim();
+          ticksRead += 1;
+        } else {
+          det.gangCount = null;
+          det.strokeCount = null;
+          det.needsReview = true;
+          det.notes = `${det.notes || ''} Comb could not be read (${comb.note}); the gang count needs a look.`.trim();
+          ticksMissing += 1;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[analyze-drawing] Full-resolution comb read failed:', err);
+  }
+  if (ticksRead + ticksMissing > 0) {
+    verifierNote += ` Comb read at full resolution on ${ticksRead} mark(s)` +
+      (ticksMissing > 0 ? `, ${ticksMissing} unreadable and left for a look.` : '.');
+  }
+
   rawResult = { ...rawResult, detections: verifiedDetections };
 
   const apiRequests = Math.max(1, apiRequestsSoFar() - requestsBefore);
