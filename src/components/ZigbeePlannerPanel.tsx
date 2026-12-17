@@ -257,16 +257,16 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
           <div className="flex items-center justify-between text-slate-400 mb-1">
             <span className="text-xs font-medium">Dead Zone Warnings</span>
             <AlertTriangle
-              className={`w-4 h-4 ${advice.outOfRange.length > 0 ? 'text-rose-400' : 'text-slate-500'}`}
+              className={`w-4 h-4 ${status.deadZoneCount > 0 ? 'text-rose-400' : 'text-slate-500'}`}
             />
           </div>
           <div className="flex items-baseline gap-2">
             <span
               className={`text-2xl font-bold font-mono tabular-nums ${
-                advice.outOfRange.length > 0 ? 'text-rose-400' : 'text-emerald-400'
+                status.deadZoneCount > 0 ? 'text-rose-400' : 'text-emerald-400'
               }`}
             >
-              {advice.outOfRange.length}
+              {status.deadZoneCount}
             </span>
             <span className="text-xs text-slate-400">unreachable nodes</span>
           </div>
