@@ -157,3 +157,28 @@ into a coordinator at its own coordinates. `calculateZigbeeMeshStatus`, the plan
 map and the reports all use `collectCoordinatorHubs()`, so a plan that already shows its gateway is
 never reported as "0% covered, place a gateway". The report says "Gateways Found on the Plan" and
 "Coordinators in Use (n placed by hand, m from the drawing)" instead of "recommended".
+
+## The three architectures, and where each number comes from
+
+One place sizes the infrastructure: `src/utils/installationPlan.ts` (`buildInstallationPlan`).
+The summary card, the printed report and the PDF all read its totals, so they cannot disagree.
+
+| Architecture | Picked by | What it counts |
+| --- | --- | --- |
+| KNX bus | Switch hardware = Mini Panel (KNX Style) | one keypad per switch position (keys = its gangs), one actuator channel per gang packed into 4/8/12-channel units, bus power supplies at 64 devices per 640 mA supply, bus cable per switch position |
+| Zigbee / Thread / Matter | the protocol buttons | one module per switch, one gateway per 64 nodes (or the coverage maths, whichever is larger) |
+| Wi-Fi | the protocol buttons | one module per switch, access points only: the same point is never drawn twice as a gateway |
+
+A KNX project labels itself KNX everywhere (header badge, architecture bar, dialog, BOM,
+report) and its BOM carries `PS-KNX-IP1` (bus panel + IP interface), never a Zigbee gateway.
+
+## Known limits (as of Dec 17, 2026)
+
+- **The offline counter is too slow to offer as a fallback.** `runLocalDrawingAnalysis` on a
+  1600 px page takes over a minute in the browser, which reads as a hang. It is reachable from
+  the viewer's Scan / Count; it needs the pixel sweep optimised before a drawing card can offer it.
+- **Gemini free-tier quota.** The model answers "busy or over its quota" in bursts. The queue
+  waits 20 s, 40 s, then 60 s, which covers the minute the quota resets on. When it still fails,
+  nothing is counted and the card says so.
+- **1-gang switches are not counted** by the vector reader: a single tick cannot be told apart
+  from a wall line on the sheets seen so far.
