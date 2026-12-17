@@ -92,14 +92,23 @@ export async function parsePdfFile(file: File): Promise<ParsedDrawingResult> {
   }
 
   const vectorPages = pages.filter(p => (p.vectorSymbols?.length ?? 0) > 0).length;
+  // A page with no switch symbol is not a picture: it is linework that simply holds none. Only a
+  // page that is nothing but an image needs the model.
+  const picturePages = pages.filter(p => p.linework?.imageOnly === true).length;
+  const quietPages = pageCount - vectorPages - picturePages;
   return {
     pageCount,
     pages,
     notes:
       vectorPages > 0
-        ? `Read ${vectorPages} of ${pageCount} page(s) from the PDF linework (no API call); ` +
-          `${pageCount - vectorPages} page(s) are pictures and need Gemini.`
-        : `Rendered ${pageCount} PDF page(s) at 200 DPI. No vector linework found, so these pages are pictures.`,
+        ? `Read the linework of all ${pageCount} page(s) offline (no API call): switch symbols on ` +
+          `${vectorPages} page(s)` +
+          (quietPages > 0 ? `, no switch symbols on ${quietPages} page(s)` : '') +
+          (picturePages > 0 ? `, ${picturePages} page(s) are pictures and need Gemini` : '') +
+          '.'
+        : picturePages > 0
+          ? `Rendered ${pageCount} PDF page(s) at 200 DPI: ${picturePages} page(s) are pictures with no linework to read.`
+          : `Read the linework of all ${pageCount} page(s) offline: no switch symbols on any of them.`,
   };
 }
 
