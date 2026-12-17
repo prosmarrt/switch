@@ -4,15 +4,18 @@ import { DeviceDetection, DrawingFile } from '../types';
  * The identity of a sheet, so the same file uploaded twice is counted once.
  *
  * The same plan is often uploaded again after a correction, or dragged onto the floor a second
- * time by mistake. Two uploads of one file have the same name, the same byte size and the same
- * pixel size, while two different sheets of one floor differ in at least the byte size. Counting
- * both uploads doubles every device and every gateway on the project, which is the failure this
- * guards against.
+ * time by mistake. Two uploads of one file have the same byte size and the same pixel size, while
+ * two different sheets of one floor differ in at least the byte size. Counting both uploads
+ * doubles every device and every gateway on the project, which is the failure this guards
+ * against.
  */
 export function sheetKey(
-  drawing: Pick<DrawingFile, 'name' | 'fileSize' | 'imageWidth' | 'imageHeight'>
+  drawing: Pick<DrawingFile, 'fileSize' | 'pageCount' | 'imageWidth' | 'imageHeight'>
 ): string {
-  return `${drawing.name}|${drawing.fileSize}|${drawing.imageWidth ?? 0}x${drawing.imageHeight ?? 0}`;
+  // The name is deliberately left out: uploading one file twice gives the second copy a name like
+  // "plan (2).png", and that is exactly the repeat this has to catch. The byte size and the pixel
+  // size together identify the file.
+  return `${drawing.fileSize}|${drawing.pageCount ?? 1}|${drawing.imageWidth ?? 0}x${drawing.imageHeight ?? 0}`;
 }
 
 /** Ids of drawings that are a repeat upload of a sheet already in the list. */
