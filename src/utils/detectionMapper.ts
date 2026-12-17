@@ -846,8 +846,13 @@ export async function analyzeDrawing(
         crops.push({ imageBase64: cropCanvas.toDataURL('image/jpeg', 0.9) });
       }
 
-      const BATCH = 12;
+      // One request carries up to 24 close-ups, so a normal sheet needs a single extra request
+      // rather than two: the model's quota is the tightest limit in this path.
+      const BATCH = 24;
       for (let start = 0; start < crops.length; start += BATCH) {
+        // The marks request has just used the model's quota. Waiting a moment before the close-ups
+        // keeps the second request inside the next quota window instead of coming back busy.
+        if (start === 0) await new Promise(resolve => setTimeout(resolve, 12_000));
         const batch = crops.slice(start, start + BATCH);
         try {
           const combResult: any = await geminiQueue.enqueue({

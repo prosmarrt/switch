@@ -139,6 +139,14 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
     threeGangDetections.length * 3 +
     fourGangDetections.length * 4;
 
+  // The mark count and the switch count are two different numbers on purpose: a socket or a floor
+  // socket is a load point, not a device to supply, so it is drawn and counted as a mark but kept
+  // out of the switch total. The header shows both so the two numbers never look like a mistake.
+  const markedSwitches = currentDetections.filter(
+    d => d.category === 'light_switch' || d.category === 'dimmer'
+  ).length;
+  const markedLoadPoints = currentDetections.length - markedSwitches;
+
   const lightSwitches = currentDetections.filter(d => d.category === 'light_switch');
   const oneWaySwitches = lightSwitches.filter(d => d.way === 'oneWay');
   const twoWaySwitches = lightSwitches.filter(d => d.way === 'twoWay');
@@ -1037,7 +1045,8 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-slate-400">
-                {currentDetections.length} mark(s) = {currentDetections.length} device(s)
+                {currentDetections.length} mark(s): {markedSwitches} switch(es)
+                {markedLoadPoints > 0 ? `, ${markedLoadPoints} load point(s) (not in the switch count)` : ''}
               </span>
               <span className="text-slate-500">·</span>
               <span className="text-amber-300">click a wrong mark on the drawing to remove it</span>
