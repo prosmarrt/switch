@@ -231,6 +231,46 @@ function insideEnvelope(point: Point, walls: WallSegment[]): boolean {
 }
 
 /**
+ * Rooms the drawing names, so a gateway is not put in a bathroom. A point belongs to the room whose
+ * printed name is nearest to it, which is how a plan reads without room polygons.
+ */
+const WET_ROOM = /(bath|toilet|\bwc\b|kitchen|laundry|shower|store|pantry|حمام|مطبخ|تواليت|مخزن)/i;
+const CIRCULATION_ROOM = /(hall|corridor|lobby|passage|stair|riser|entry|طرقة|صاعد|مدخل|كوريدور)/i;
+
+/**
+ * Free space around a point: the distance to the nearest wall. A bathroom or a store is a small
+ * closed cell, so a point in one has very little clearance; a hall or a living area has more. The
+ * drawing used here has no room names on it, so this is the proxy for "not in a wet room".
+ */
+function clearanceMetres(point: Point, walls: WallSegment[], metresPerUnit: number): number {
+  let nearest = Infinity;
+  for (const wall of walls) {
+    const ax = wall.a[0];
+    const ay = wall.a[1];
+    const dx = wall.b[0] - ax;
+    const dy = wall.b[1] - ay;
+    const lengthSquared = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((point.x - ax) * dx + (point.y - ay) * dy) / lengthSquared));
+    const distance = Math.hypot(point.x - (ax + t * dx), point.y - (ay + t * dy));
+    if (distance < nearest) nearest = distance;
+  }
+  return Number.isFinite(nearest) ? nearest * metresPerUnit : Infinity;
+}
+
+function roomAt(point: Point, labels: { text: string; x: number; y: number }[]) {
+  let best: { text: string; x: number; y: number } | null = null;
+  let bestDistance = Infinity;
+  for (const label of labels) {
+    const distance = Math.hypot(label.x - point.x, label.y - point.y);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = label;
+    }
+  }
+  return best;
+}
+
+/**
  * Mesh repeaters, as a graph: two mains-powered devices within repeat range of each other can
  * carry each other's traffic. Coverage is then connectivity to the coordinator, not "some router
  * is near me" — the earlier version claimed a single gateway covered everything because every
@@ -348,6 +388,8 @@ export function buildPlacementRecommendation(
     drawings.find(drawing => drawing.id === drawingId)?.name;
   const wallsFor = (drawingId: string): WallSegment[] =>
     drawings.find(drawing => drawing.id === drawingId)?.wallSegments ?? [];
+  const labelsFor = (drawingId: string): { text: string; x: number; y: number }[] =>
+    drawings.find(drawing => drawing.id === drawingId)?.roomLabels ?? [];
   const where = (position: { drawingId: string; pageNumber: number }) => {
     const name = drawingName(position.drawingId);
     return name ? `"${name}" page ${position.pageNumber}` : `page ${position.pageNumber}`;
@@ -498,6 +540,8 @@ export function buildPlacementRecommendation(
       worstMeters: number;
       averageMeters: number;
       totalLossDb: number;
+      circulation?: number;
+      clearance?: number;
     } | null = null;
 
     // Keep the search on the plan itself: a point outside the devices' own footprint is outside the
@@ -512,9 +556,17 @@ export function buildPlacementRecommendation(
       point.y >= Math.min(...deviceYs) - padY &&
       point.y <= Math.max(...deviceYs) + padY;
 
+    const labels = labelsFor(group.drawingId);
     for (const point of candidates) {
       if (!inFootprint(point)) continue;
       if (!insideEnvelope(point, walls)) continue;
+      // Never mount a coordinator in a bathroom, a kitchen or a store when there is anywhere else
+      // to put it: the fallback below only runs when every candidate is excluded.
+      const room = roomAt(point, labels);
+      if (room && WET_ROOM.test(room.text)) continue;
+      const clearance = walls.length > 0 ? clearanceMetres(point, walls, metersPerUnit) : Infinity;
+      // Under a metre of free space means a WC, a store or a duct: nobody mounts a coordinator there.
+      if (clearance < 1.0) continue;
       const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
       let worstMeters = 0;
       let sumMeters = 0;
@@ -533,6 +585,7 @@ export function buildPlacementRecommendation(
       // one; then cross the fewest walls in total (a coordinator in the middle of the flat crosses
       // fewer than one tucked in a corner); then be nearest on average.
       const sameCoverage = best !== null && result.coveredCount === best.coveredCount;
+      const circulation = room !== null && CIRCULATION_ROOM.test(room.text) ? 1 : 0;
       const better =
         !best ||
         result.coveredCount > best.coveredCount ||
@@ -543,11 +596,32 @@ export function buildPlacementRecommendation(
         (sameCoverage &&
           Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
           totalLossDb === best.totalLossDb &&
+          circulation > (best.circulation ?? 0)) ||
+        (sameCoverage &&
+          Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
+          totalLossDb === best.totalLossDb &&
+          circulation === (best.circulation ?? 0) &&
+          clearance > (best.clearance ?? 0) + 0.05) ||
+        (sameCoverage &&
+          Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
+          totalLossDb === best.totalLossDb &&
+          circulation === (best.circulation ?? 0) &&
+          Math.abs(clearance - (best.clearance ?? 0)) <= 0.05 &&
           averageMeters < best.averageMeters);
-      if (better) best = { point, coveredCount: result.coveredCount, worstMeters, averageMeters, totalLossDb };
+      if (better) {
+        best = {
+          point,
+          coveredCount: result.coveredCount,
+          worstMeters,
+          averageMeters,
+          totalLossDb,
+          circulation,
+          clearance,
+        };
+      }
     }
 
-    if (!best && walls.length > 0) {
+    if (!best) {
       // The outline may not be closed (a broken wall line), so fall back to every candidate rather
       // than shipping no advice at all.
       for (const point of candidates) {
@@ -582,7 +656,17 @@ export function buildPlacementRecommendation(
         `The furthest one it still covers is ${best.worstMeters.toFixed(1)} m away, so ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin is left.` +
         (walls.length > 0
           ? ` The signals to them cross ${wallsCrossed} wall line(s) in total, ${WALL_LOSS_DB[wallKey] ?? 7} dB each.`
-          : ' Walls could not be read from this drawing, so the wall type is applied as one blanket factor.'),
+          : ' Walls could not be read from this drawing, so the wall type is applied as one blanket factor.') +
+        (walls.length > 0
+          ? ` It has ${clearanceMetres(best!.point, walls, metersPerUnit).toFixed(1)} m of free space to the nearest wall.`
+          : '') +
+        (() => {
+          const room = roomAt(best!.point, labelsFor(group.drawingId));
+          if (!room) return '';
+          return WET_ROOM.test(room.text)
+            ? ` It is the only point that covers them and it falls in ${room.text}, which is a wet room: move it to the nearest riser or corridor if the site allows.`
+            : ` It sits in ${room.text}.`;
+        })(),
     };
 
     pageResults.push(position);

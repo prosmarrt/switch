@@ -36,6 +36,8 @@ export interface ParsedDrawingResult {
   coordinateAspect?: number;
   /** Walls read from the DXF's own linework, in the same 0..1000 space as the detections. */
   wallSegments?: { a: [number, number]; b: [number, number] }[];
+  /** Room names printed on the drawing, with their position. */
+  roomLabels?: { text: string; x: number; y: number }[];
 }
 
 /**
@@ -362,6 +364,22 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
   // strokes are far shorter than 5% of the sheet, so the length filter drops them; the count is
   // capped because every candidate position is tested against every wall.
   const wallSegments = wallSegmentsFromEntities(entities, { minX, maxX, minY, maxY });
+
+  // Room names, so the placement advice can keep a gateway out of a bathroom or a kitchen.
+  const roomLabels: { text: string; x: number; y: number }[] = [];
+  for (const ent of entities) {
+    const type = String(ent?.type || '').toUpperCase();
+    if (type !== 'TEXT' && type !== 'MTEXT') continue;
+    const raw = String(ent.text ?? ent.string ?? '').replace(/\\P/g, ' ').trim();
+    if (!raw || raw.length > 40) continue;
+    const anchor = entityAnchor(ent);
+    if (!anchor) continue;
+    roomLabels.push({
+      text: raw,
+      x: ((anchor.x - minX) / spanX) * 1000,
+      y: ((maxY - anchor.y) / spanY) * 1000,
+    });
+  }
   const symbolDetections: Partial<DeviceDetection>[] = vectorSymbolsToDetections(dxfSwitchSymbols, {
     projectId: 'dxf',
     drawingId: 'dxf',
@@ -528,6 +546,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
     extractedDetections,
     layers,
     wallSegments,
+    roomLabels,
     coordinateAspect: spanY / spanX,
     notes:
       `Parsed DXF vector geometry offline (${entities.length} entities, ${layers.length} layers). ` +

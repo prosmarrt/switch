@@ -171,6 +171,11 @@ export interface DrawingFile {
    * switch. Empty when the file gives no linework (a scan or a photo).
    */
   wallSegments?: { a: [number, number]; b: [number, number] }[];
+  /**
+   * Room names printed on the drawing, with where they sit. Used to keep a gateway out of a
+   * bathroom, kitchen or other wet room when a corridor next door covers the same devices.
+   */
+  roomLabels?: { text: string; x: number; y: number }[];
   uploadedAt: number;
   floorId?: string; // Assigned floor
   building?: DrawingBuildingInfo;

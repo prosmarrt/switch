@@ -237,6 +237,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
             imageHeight: dxfResult.pages[0]?.height,
             coordinateAspect: dxfResult.coordinateAspect,
             wallSegments: dxfResult.wallSegments,
+            roomLabels: dxfResult.roomLabels,
             layers: dxfResult.layers,
             activeLayers: dxfResult.layers,
             uploadedAt: Date.now(),
