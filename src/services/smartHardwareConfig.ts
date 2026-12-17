@@ -207,6 +207,49 @@ export function getProductSkuDetails(
     };
   }
 
+  // A repeater only extends the mesh: it is not a switch, so it carries its own code and its own
+  // line in the bill of materials instead of being implied by a count of router switches.
+  if (category === 'repeater') {
+    if (hardwareType === 'knx_panel') {
+      return {
+        sku: 'PS-KNX-LREP',
+        title: 'ProSmart KNX Line Repeater (Bus Segment Amplifier)',
+        techStandard: 'KNX TP / DIN Rail / 2 x 64 bus devices per segment',
+        unit: 'PCS',
+      };
+    }
+    if (protocol === 'zigbee') {
+      return {
+        sku: 'PS-RPT-ZB3',
+        title: 'ProSmart Zigbee 3.0 Mains Range Extender / Repeater',
+        techStandard: 'Zigbee 3.0 / 230V Mains / Always-On Router Node',
+        unit: 'PCS',
+      };
+    }
+    if (protocol === 'thread') {
+      return {
+        sku: 'PS-RPT-TH1',
+        title: 'ProSmart Thread Mesh Range Extender (Mains Router)',
+        techStandard: 'Thread 1.3 / 230V Mains / Matter Ready',
+        unit: 'PCS',
+      };
+    }
+    if (protocol === 'matter') {
+      return {
+        sku: 'PS-RPT-MTR',
+        title: 'ProSmart Matter Range Extender with Thread Radio',
+        techStandard: 'Matter / Thread Radio Router / 230V Mains',
+        unit: 'PCS',
+      };
+    }
+    return {
+      sku: 'PS-RPT-WF6',
+      title: 'ProSmart Wi-Fi 6 Mesh Extender (Signal Repeater)',
+      techStandard: 'Wi-Fi 6 AX1800 / Dual-Band / 230V Mains',
+      unit: 'PCS',
+    };
+  }
+
   // Network infrastructure
   if (hardwareType === 'knx_panel') {
     // A KNX project has a bus panel with an IP interface, not a Zigbee gateway.

@@ -55,6 +55,14 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
   );
 
   const totalDevices = detections.length;
+
+  // One row per device, in hop order: the parent it reads from, the hop that follows from the
+  // chain, and the signal at that link. This is the table he asked for: the link, not a band.
+  const meshRows = [...status.evaluatedDetections].sort(
+    (a, b) =>
+      (a.meshHopCount ?? 99) - (b.meshHopCount ?? 99) ||
+      (a.meshLabel || '').localeCompare(b.meshLabel || '', undefined, { numeric: true })
+  );
   const wifiApRecommended = Math.max(1, Math.ceil(totalDevices / 35));
   const threadBorderRoutersRecommended = Math.max(1, Math.ceil(totalDevices / 50));
 
@@ -251,7 +259,11 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
             </span>
             <span className="text-xs text-slate-400">mains-powered switches</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-2">Continuous line-powered repeater mesh</p>
+          <p className="text-[11px] text-slate-400 mt-2">
+            {status.meshStats.repeaters > 0
+              ? `Continuous line-powered mesh · ${status.meshStats.repeaters} repeater(s) added`
+              : 'Continuous line-powered repeater mesh'}
+          </p>
         </div>
 
         {/* Dead Zones */}
@@ -284,6 +296,98 @@ export const ZigbeePlannerPanel: React.FC<ZigbeePlannerPanelProps> = ({
           </p>
         </div>
       </div>
+
+      {/* The mesh tree: every device, the node it reads from, and the hop that follows from it */}
+      {advice.usesMeshRouting && (
+        <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-sky-400" />
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Mesh links · what each device reads from
+              </h2>
+            </div>
+            <span className="text-[11px] font-mono text-slate-400">
+              {status.meshStats.directToHub} to the gateway · {status.meshStats.viaSwitch} through a switch ·{' '}
+              {status.meshStats.viaRepeater} through a repeater · {status.meshStats.depth} hop(s) deep
+            </span>
+          </div>
+
+          {meshRows.length === 0 ? (
+            <p className="text-xs text-slate-500">No devices placed yet, so there is nothing to link.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] text-left">
+                <thead className="text-slate-400 uppercase tracking-wider text-[10px]">
+                  <tr className="border-b border-slate-800">
+                    <th className="py-1.5 pr-2">Device</th>
+                    <th className="py-1.5 pr-2">Room</th>
+                    <th className="py-1.5 pr-2">Reads from</th>
+                    <th className="py-1.5 pr-2 text-center">Hops</th>
+                    <th className="py-1.5 pr-2 text-right">Link</th>
+                    <th className="py-1.5">Signal</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono">
+                  {meshRows.slice(0, 60).map(device => (
+                    <tr key={device.id} className="border-b border-slate-800/60">
+                      <td className="py-1 pr-2 text-slate-200">{device.meshLabel || '—'}</td>
+                      <td className="py-1 pr-2 text-slate-400 font-sans">{device.room || 'Unknown Room'}</td>
+                      <td className="py-1 pr-2">
+                        {device.meshParent ? (
+                          <span className="text-slate-200">
+                            {device.meshParent.label}
+                            <span className="text-slate-500">
+                              {' '}
+                              (
+                              {device.meshParent.kind === 'hub'
+                                ? 'gateway'
+                                : device.meshParent.kind === 'repeater'
+                                ? 'repeater'
+                                : 'switch'}
+                              {device.meshParent.estimated ? ', estimated' : ''})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-rose-400">nothing — out of reach</span>
+                        )}
+                      </td>
+                      <td className="py-1 pr-2 text-center text-slate-300">{device.meshHopCount ?? 0}</td>
+                      <td className="py-1 pr-2 text-right text-slate-400">
+                        {device.meshParent?.distanceMeters !== undefined
+                          ? `${device.meshParent.distanceMeters} m`
+                          : '—'}
+                      </td>
+                      <td className="py-1">
+                        <span
+                          className={
+                            device.zigbeeSignalLevel === 'strong'
+                              ? 'text-emerald-400'
+                              : device.zigbeeSignalLevel === 'good'
+                              ? 'text-amber-300'
+                              : device.zigbeeSignalLevel === 'marginal'
+                              ? 'text-orange-400'
+                              : 'text-rose-400'
+                          }
+                        >
+                          {device.zigbeeSignalLevel || '—'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <p className="text-[10px] text-slate-500 leading-relaxed">
+            A repeater reads from the gateway or from a switch. A switch reads from the gateway, and when it is
+            too far it reads from another switch or from a repeater. The hop count is the chain: the parent's hop
+            plus one. "Estimated" means the link crosses to another sheet of the same floor, so it is a floor-plan
+            reading, not a measured distance.
+          </p>
+        </div>
+      )}
 
       {/* Recommended placement: local advice, no API */}
       <div className="p-5 rounded-xl bg-slate-900 border border-sky-500/30 space-y-4">

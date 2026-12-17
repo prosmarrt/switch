@@ -201,6 +201,7 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
                 ? installationPlan.placement.wallFactor
                 : project.detections.filter(d => d.isZigbeeRouter).length}
             </p>
+            <p><strong>Repeaters:</strong> {summary.repeaters.totalUnits}</p>
             <p><strong>Dead Zones:</strong> {zigbeeStatus.deadZoneCount} node(s)</p>
           </div>
         )}

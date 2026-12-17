@@ -201,9 +201,7 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
              'Zigbee 3.0 Gateways'}
           </span>
           <span className="text-2xl font-bold font-mono text-white tabular-nums">
-            {filteredDetections.length === 0
-              ? 0
-              : activeHardware === 'knx_panel'
+            {activeHardware === 'knx_panel'
               ? installationPlan.totals.gateways
               : activeProtocol === 'wifi'
               ? installationPlan.totals.accessPoints
@@ -243,6 +241,12 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
             ({summary.lightPoints.socketUnits} socket, {summary.lightPoints.floorSocketUnits} floor) — load
             points, not devices
           </span>
+        </span>
+        <span className="text-slate-400">
+          <strong className="text-white tabular-nums">{summary.repeaters.totalUnits}</strong> repeater(s)
+          {summary.repeaters.totalUnits > 0 ? (
+            <span className="text-slate-500"> — mesh range extenders, not switches</span>
+          ) : null}
         </span>
         <span className="text-slate-500">Read against the project symbol legend.</span>
       </div>
@@ -548,7 +552,18 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                 { ...getProductSkuDetails(activeProtocol, activeHardware, 'light_switch', 4), qty: summary.lighting.fourGang.units },
                 { ...getProductSkuDetails(activeProtocol, activeHardware, 'shutter_switch', 0), qty: summary.shutters.totalUnits },
                 { ...getProductSkuDetails(activeProtocol, activeHardware, 'ac_control', 0), qty: summary.acControls.totalUnits },
-                { ...getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 0), qty: filteredDetections.length === 0 ? 0 : activeProtocol === 'wifi' ? Math.max(1, Math.ceil(filteredDetections.length / 35)) : activeProtocol === 'thread' ? Math.max(1, Math.ceil(filteredDetections.length / 50)) : activeProtocol === 'matter' ? Math.max(1, Math.ceil(filteredDetections.length / 50)) : zigbeeStatus.recommendedHubs },
+                ...(summary.repeaters.totalUnits > 0
+                  ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'repeater', 0), qty: summary.repeaters.totalUnits }]
+                  : []),
+                {
+                  ...getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 0),
+                  qty:
+                    activeHardware === 'knx_panel'
+                      ? installationPlan.totals.gateways
+                      : activeProtocol === 'wifi'
+                      ? installationPlan.totals.accessPoints
+                      : installationPlan.totals.gateways,
+                },
               ].map(item => (
                 <tr key={item.sku} className="hover:bg-slate-800/40">
                   <td className="py-3 px-4 font-bold text-sky-400">{item.sku}</td>

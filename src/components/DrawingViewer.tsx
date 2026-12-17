@@ -128,6 +128,15 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   );
 
   const zigbeeStatus = calculateZigbeeMeshStatus(placedDetections, project.zigbeeConfig, project.drawings);
+  // The real hops: every link runs from the node a device reads from to the device itself.
+  const meshLinks = zigbeeStatus.meshLinks.filter(
+    link =>
+      (!activeDrawing || link.drawingId === activeDrawing.id) && link.pageNumber === activePage
+  );
+  // The mesh verdict for each device (parent, hop, signal), by id, for the pins and the inspector.
+  const evaluatedById = new Map(
+    zigbeeStatus.evaluatedDetections.map(device => [device.id, device] as const)
+  );
 
   // The gateway the coverage model would put on this sheet. It is drawn as a dashed "suggested"
   // marker with its own signal cloud, so a plan that has nothing placed yet still shows where the
@@ -392,6 +401,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     } else if (device.category === 'gateway') {
       badgeBg = 'bg-purple-600';
       label = 'GW';
+    } else if (device.category === 'repeater') {
+      badgeBg = 'bg-teal-600';
+      label = 'RPT';
     } else {
       badgeBg = 'bg-rose-600';
       label = '?';
@@ -466,6 +478,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         shutter_switch: 'Motorized Roller Shutter Switch',
         ac_control: 'Smart AC Thermostat',
         gateway: 'Smart Gateway / Hub',
+        repeater: 'Mains Range Extender / Repeater',
         dimmer: 'Dimmer Switch',
         double_dimmer: 'Double Dimmer Switch',
         light_socket: 'Light Socket (load point)',
@@ -814,6 +827,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
             <option value="shutter_switch">Shutter Switch</option>
             <option value="ac_control">AC Controller / Thermostat</option>
             <option value="gateway">Smart Gateway / Hub</option>
+            <option value="repeater">Repeater / Range Extender</option>
             <option value="unclassified">Unclassified</option>
           </select>
 
@@ -1086,26 +1100,21 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 </>
               )}
 
-              {/* 3. MESH ROUTING LINK LINES */}
+              {/* 3. MESH ROUTING LINK LINES: each device to the node it actually reads from */}
               {project.zigbeeConfig.showMeshLinks &&
-                pageHubs.length > 0 &&
-                placedDetections.map(dev => {
-                  const hub = pageHubs[0];
-                  const isDead = dev.zigbeeSignalLevel === 'unreachable';
-                  return (
-                    <line
-                      key={`link-${dev.id}`}
-                      x1={hub.x}
-                      y1={hub.y}
-                      x2={dev.x}
-                      y2={dev.y}
-                      stroke={isDead ? '#ef4444' : '#0ea5e9'}
-                      strokeWidth={isDead ? '1' : '1.5'}
-                      strokeDasharray={isDead ? '4 4' : 'none'}
-                      opacity={isDead ? 0.45 : 0.3}
-                    />
-                  );
-                })}
+                meshLinks.map(link => (
+                  <line
+                    key={`link-${link.childId}`}
+                    x1={link.x1}
+                    y1={link.y1}
+                    x2={link.x2}
+                    y2={link.y2}
+                    stroke={link.dead || link.estimated ? '#f59e0b' : '#0ea5e9'}
+                    strokeWidth={link.hop > 1 ? '1.1' : '1.6'}
+                    strokeDasharray={link.dead || link.estimated ? '4 4' : 'none'}
+                    opacity={link.dead || link.estimated ? 0.5 : 0.45}
+                  />
+                ))}
             </svg>
           )}
 
@@ -1285,7 +1294,8 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           {/* Placed Device Pins */}
           {placedDetections.map(device => {
             const isSelected = selectedDeviceId === device.id;
-            const isDeadZone = device.zigbeeSignalLevel === 'unreachable';
+            const meshInfo = evaluatedById.get(device.id);
+            const isDeadZone = (meshInfo?.zigbeeSignalLevel ?? device.zigbeeSignalLevel) === 'unreachable';
             const { badgeBg, label, strokeLabel } = getPinVisual(device);
 
             return (
@@ -1309,7 +1319,14 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                   top: `${device.y / 10}%`,
                   transform: 'translate(-50%, -50%)',
                 }}
-                title={device.notes || `${device.subType}${strokeLabel ? ` (${strokeLabel})` : ''}`}
+                title={[
+                  device.notes || `${device.subType}${strokeLabel ? ` (${strokeLabel})` : ''}`,
+                  meshInfo?.meshLabel
+                    ? `${meshInfo.meshLabel} reads from ${meshInfo.meshParent?.label ?? 'nothing, out of reach'}`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
                 className="absolute z-10 group cursor-pointer"
               >
                 <div
@@ -1377,6 +1394,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     category: cat,
                     gangCount: cat === 'light_switch' ? (selectedDevice.gangCount || 1) : null,
                     way: cat === 'light_switch' ? (selectedDevice.way ?? 'oneWay') : null,
+                    isZigbeeRouter: cat === 'repeater' ? true : selectedDevice.isZigbeeRouter,
                     status: 'modified',
                   });
                 }}
@@ -1386,9 +1404,35 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                 <option value="shutter_switch">Motorized Shutter Switch</option>
                 <option value="ac_control">AC Control / Thermostat</option>
                 <option value="gateway">Smart Gateway / Hub</option>
+                <option value="repeater">Repeater / Range Extender</option>
                 <option value="unclassified">Unclassified / Flagged</option>
               </select>
             </div>
+
+            {/* What this device reads from: the same parent the RF panel and the PDF print. */}
+            {(() => {
+              const info = evaluatedById.get(selectedDevice.id);
+              if (!info || !info.meshLabel) return null;
+              return (
+                <div className="p-2 rounded-lg bg-slate-950 border border-slate-800 space-y-0.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                    Mesh link
+                  </span>
+                  <p className="text-[11px] text-slate-200 font-mono">
+                    {info.meshLabel} → {info.meshParent?.label ?? 'nothing (out of reach)'}
+                  </p>
+                  <p className="text-[10px] text-slate-500 font-mono">
+                    {info.meshParent
+                      ? `${info.meshHopCount ?? 0} hop(s)` +
+                        (info.meshParent.distanceMeters !== undefined
+                          ? ` · ${info.meshParent.distanceMeters} m`
+                          : '') +
+                        (info.meshParent.estimated ? ' · estimated' : '')
+                      : 'no gateway on this sheet'}
+                  </p>
+                </div>
+              );
+            })()}
 
             {selectedDevice.category === 'light_switch' && (
               <>

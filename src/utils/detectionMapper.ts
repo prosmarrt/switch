@@ -23,6 +23,7 @@ export interface ServerAnalysisDetection {
     | 'shutter'
     | 'ac'
     | 'gateway'
+    | 'repeater'
     | 'light_socket'
     | 'floor_light_socket'
     | 'unknown';
@@ -208,6 +209,9 @@ function mapCategory(rawCategory: string | undefined): DeviceCategory {
       return 'ac_control';
     case 'gateway':
       return 'gateway';
+    case 'repeater':
+    case 'range_extender':
+      return 'repeater';
     default:
       return 'unclassified';
   }

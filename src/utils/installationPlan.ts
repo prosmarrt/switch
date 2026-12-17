@@ -44,6 +44,10 @@ export interface RoomPlan {
   keypads: number;
   actuatorChannels: number;
   shutters: number;
+  /** Range extenders in this room. They extend the mesh; they are not a module behind a switch. */
+  repeaters: number;
+  /** Coordinators drawn on the plan in this room: they are the infrastructure, not a module. */
+  gateways: number;
 }
 
 export interface BoqLine {
@@ -68,6 +72,7 @@ export interface InstallationPlan {
     actuatorChannels: number;
     accessPoints: number;
     gateways: number;
+    repeaters: number;
     busCableMeters: number;
     busPowerSupplies: number;
     shutters: number;
@@ -133,6 +138,7 @@ function markLabel(device: DeviceDetection): string {
     const gang = device.gangCount ?? 0;
     return `${gang}G${device.way === 'twoWay' ? '-2W' : device.way === 'oneWay' ? '-1W' : ''}`;
   }
+  if (category === 'repeater') return 'RPT';
   return category.replace(/_/g, ' ').toUpperCase();
 }
 
@@ -208,6 +214,8 @@ export function buildInstallationPlan(
         keypads: 0,
         actuatorChannels: 0,
         shutters: 0,
+        repeaters: 0,
+        gateways: 0,
       });
     }
     const row = roomMap.get(key)!;
@@ -215,6 +223,8 @@ export function buildInstallationPlan(
     row.units += 1;
     row.gangs += placement.gangCount ?? 0;
     if (placement.category === 'shutter_switch') row.shutters += 1;
+    if (placement.category === 'repeater') row.repeaters += 1;
+    if (placement.category === 'gateway') row.gateways += 1;
   }
 
   const rooms = [...roomMap.values()].sort((a, b) =>
@@ -224,6 +234,7 @@ export function buildInstallationPlan(
   const totalUnits = rooms.reduce((sum, room) => sum + room.units, 0);
   const shutterDevices = devices.filter(d => String(d.category) === 'shutter_switch');
   const shutterCount = shutterDevices.length;
+  const repeaterCount = devices.filter(d => String(d.category) === 'repeater').length;
   const totalGangs = rooms.reduce((sum, room) => sum + room.gangs, 0);
 
   for (const room of rooms) {
@@ -235,8 +246,9 @@ export function buildInstallationPlan(
       room.actuatorChannels = room.gangs;
       room.modules = 0;
     } else {
-      // One module behind each physical switch, whatever its gang count.
-      room.modules = room.units;
+      // One module behind each physical switch, whatever its gang count. A repeater is not a
+      // switch and a gateway is the coordinator itself, so neither is a module behind a faceplate.
+      room.modules = room.units - room.repeaters - room.gateways;
       room.keypads = 0;
       room.actuatorChannels = 0;
     }
@@ -325,8 +337,13 @@ export function buildInstallationPlan(
   // said "1 access point" while the plan listed four.
   const accessPointCount =
     architecture === 'wifi' ? Math.max(1, placement.hubsNeeded || 0, accessPoints.length) : 0;
+  // One figure for the infrastructure, and the same figure everywhere it is printed: the summary
+  // header, the BOM and the installation plan all read this. A project with nothing on it needs no
+  // gateway, which is why the header used to say 0 while the plan said 1.
   const gatewayCount =
-    architecture === 'knx_panel'
+    totalUnits === 0
+      ? 0
+      : architecture === 'knx_panel'
       ? Math.max(1, new Set(rooms.map(r => r.floor)).size) // one bus line/IP interface per floor
       : Math.max(1, placement.hubsNeeded, hubPositions.length);
 
@@ -458,6 +475,19 @@ export function buildInstallationPlan(
     });
   }
 
+  // A repeater is its own product with its own code, in every architecture: it extends the mesh
+  // and switches nothing, so it never hides inside the module count.
+  if (repeaterCount > 0) {
+    const repeaterSku = getProductSkuDetails(protocol, hardware, 'repeater', 0);
+    boq.push({
+      code: repeaterSku.sku,
+      description: repeaterSku.title,
+      qty: repeaterCount,
+      unit: 'PCS',
+      derivation: `${repeaterCount} repeater(s) placed on the plan to carry the mesh; each one is a mains-powered router node and switches no load`,
+    });
+  }
+
   const notes: string[] = [
     `Architecture: ${
       architecture === 'knx_panel'
@@ -486,6 +516,7 @@ export function buildInstallationPlan(
       actuatorChannels: knxChannels,
       accessPoints: accessPointCount,
       gateways: gatewayCount,
+      repeaters: repeaterCount,
       busCableMeters,
       busPowerSupplies,
       shutters: shutterCount,
@@ -494,7 +525,8 @@ export function buildInstallationPlan(
     placements,
     accessPoints,
     hubPositions,
-    boq,
+    // A line with nothing to buy is not a line: an empty project has no gateway to quote.
+    boq: boq.filter(line => line.qty > 0),
     notes,
     placement,
   };

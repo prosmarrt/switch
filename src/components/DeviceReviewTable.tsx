@@ -78,6 +78,7 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
         return false;
       if (categoryFilter === 'ac_control' && item.category !== 'ac_control') return false;
       if (categoryFilter === 'gateway' && item.category !== 'gateway') return false;
+      if (categoryFilter === 'repeater' && item.category !== 'repeater') return false;
       if (categoryFilter === 'unclassified' && item.category !== 'unclassified') return false;
     }
 
@@ -190,6 +191,7 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
             <option value="light_points">Light Sockets (loads)</option>
             <option value="ac_control">AC Controllers</option>
             <option value="gateway">Smart Gateways / Hubs</option>
+            <option value="repeater">Repeaters / Range Extenders</option>
             <option value="unclassified">Unclassified / Flagged</option>
           </select>
 
@@ -360,6 +362,8 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
                                 ? 'bg-amber-400'
                                 : item.category === 'gateway'
                                 ? 'bg-purple-400'
+                                : item.category === 'repeater'
+                                ? 'bg-teal-400'
                                 : item.category === 'dimmer' || item.category === 'double_dimmer'
                                 ? 'bg-fuchsia-400'
                                 : item.category === 'light_socket' || item.category === 'floor_light_socket'

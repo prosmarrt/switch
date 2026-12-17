@@ -6,6 +6,86 @@ import { buildInstallationPlan } from '../utils/installationPlan';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from './smartHardwareConfig';
 import { describeCountSource } from '../utils/countSource';
 
+/** A colour stop of a radial signal cloud, in PDF's 0-255 space with its own opacity. */
+interface CloudStop {
+  offset: number;
+  rgb: [number, number, number];
+  alpha: number;
+}
+
+function sampleCloud(stops: CloudStop[], t: number): { rgb: [number, number, number]; alpha: number } {
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (t >= a.offset && t <= b.offset) {
+      const span = b.offset - a.offset || 1;
+      const k = (t - a.offset) / span;
+      return {
+        rgb: [
+          Math.round(a.rgb[0] + (b.rgb[0] - a.rgb[0]) * k),
+          Math.round(a.rgb[1] + (b.rgb[1] - a.rgb[1]) * k),
+          Math.round(a.rgb[2] + (b.rgb[2] - a.rgb[2]) * k),
+        ],
+        alpha: a.alpha + (b.alpha - a.alpha) * k,
+      };
+    }
+  }
+  const last = stops[stops.length - 1];
+  return { rgb: last.rgb, alpha: last.alpha };
+}
+
+/**
+ * Draws the same signal cloud the Drawing Viewer shows over the plan: concentric translucent
+ * ellipses from the rim inwards, so the PDF carries the heat map instead of the bare upload.
+ * The page's own x/y percentages decide where it sits and how far it reaches.
+ */
+function drawSignalCloud(
+  doc: jsPDF,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  stops: CloudStop[],
+  intensity: number
+): void {
+  const steps = 60;
+  for (let step = steps; step >= 1; step--) {
+    const t = step / steps;
+    const sample = sampleCloud(stops, t);
+    const alpha = Math.min(0.9, sample.alpha * intensity);
+    if (alpha <= 0.004) continue;
+    (doc as any).setGState(new (doc as any).GState({ opacity: alpha }));
+    doc.setFillColor(sample.rgb[0], sample.rgb[1], sample.rgb[2]);
+    doc.ellipse(cx, cy, Math.max(0.2, rx * t), Math.max(0.2, ry * t), 'F');
+  }
+  (doc as any).setGState(new (doc as any).GState({ opacity: 1 }));
+}
+
+const GATEWAY_CLOUD: CloudStop[][] = [
+  // weak to the edge, good to 80%, strong inside half the reach: the viewer's three nested clouds
+  [
+    { offset: 0, rgb: [249, 115, 22], alpha: 0.5 },
+    { offset: 0.7, rgb: [249, 115, 22], alpha: 0.3 },
+    { offset: 1, rgb: [249, 115, 22], alpha: 0 },
+  ],
+  [
+    { offset: 0, rgb: [234, 179, 8], alpha: 0.55 },
+    { offset: 0.7, rgb: [234, 179, 8], alpha: 0.4 },
+    { offset: 1, rgb: [234, 179, 8], alpha: 0 },
+  ],
+  [
+    { offset: 0, rgb: [34, 197, 94], alpha: 0.6 },
+    { offset: 0.7, rgb: [34, 197, 94], alpha: 0.45 },
+    { offset: 1, rgb: [34, 197, 94], alpha: 0 },
+  ],
+];
+
+const REPEATER_CLOUD: CloudStop[] = [
+  { offset: 0, rgb: [6, 182, 212], alpha: 0.45 },
+  { offset: 0.6, rgb: [56, 189, 248], alpha: 0.3 },
+  { offset: 1, rgb: [56, 189, 248], alpha: 0 },
+];
+
 export async function exportProjectToPdfReport(project: Project): Promise<void> {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -143,11 +223,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   doc.text('1. Consolidated Device Quantity Summary (All Floors)', margin, yPos);
   yPos += 3.5;
 
-  const infraUnits = project.detections.length === 0
-    ? 0
-    : plan.architecture === 'wifi'
-    ? plan.totals.accessPoints
-    : plan.totals.gateways;
+  const infraUnits = plan.architecture === 'wifi' ? plan.totals.accessPoints : plan.totals.gateways;
 
   // A gateway read from the drawing is the coordinator: report what was found rather than
   // asking for one that is already on the plan.
@@ -190,6 +266,14 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       ],
       ['Motorized Shutter Switches', `${summary.shutters.totalUnits} units`, `${summary.shutters.totalUnits} shutter channels`, reviewLabel(d => d.category === 'shutter_switch')],
       ['AC Control Units', `${summary.acControls.totalUnits} units`, `${summary.acControls.totalUnits} controlled AC units`, reviewLabel(d => d.category === 'ac_control')],
+      ...(summary.repeaters.totalUnits > 0
+        ? [[
+            'Range Extenders / Repeaters',
+            `${summary.repeaters.totalUnits} units`,
+            'Mesh only, no load switched',
+            reviewLabel(d => d.category === 'repeater'),
+          ]]
+        : []),
       [`${SMART_PROTOCOLS[activeProtocol].shortName} Gateways / Infra`, infraUnitsLabel, `${summary.totals.totalPhysicalDevices} smart nodes`, gatewaysFoundOnPlan > 0 ? 'Found on plan' : 'Network Sizing'],
       ['Unclassified / In Review', `${summary.unclassified.totalUnits} units`, 'Pending classification', summary.unclassified.totalUnits > 0 ? 'Action Required' : 'Cleared'],
     ],
@@ -329,6 +413,18 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     ],
   ];
 
+  // A repeater is a product of its own, so it gets its own line and its own code.
+  if (summary.repeaters.totalUnits > 0) {
+    const skuRepeater = getProductSkuDetails(activeProtocol, activeHardware, 'repeater', 1);
+    bomRows.splice(7, 0, [
+      skuRepeater.sku,
+      skuRepeater.title,
+      skuRepeater.techStandard,
+      `${summary.repeaters.totalUnits}`,
+      skuRepeater.unit,
+    ]);
+  }
+
   if (localDetectionCount > 0) {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
@@ -433,7 +529,8 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
             (d.category === 'light_switch' ||
               d.category === 'shutter_switch' ||
               d.category === 'ac_control')
-        ).length} units`, activeProtocol === 'wifi' ? 'Direct Wi-Fi client connection to designated AP SSID' : 'Line-powered nodes act as active repeaters for whole-building reliability'],
+        ).length} switch(es) + ${summary.repeaters.totalUnits} repeater(s)`,
+        activeProtocol === 'wifi' ? 'Direct Wi-Fi client connection to designated AP SSID' : 'Line-powered nodes act as active repeaters for whole-building reliability'],
     ],
     theme: 'grid',
     headStyles: {
@@ -449,9 +546,48 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     margin: { left: margin, right: margin },
   });
 
-  yPos = (doc as any).lastAutoTable.finalY + 8;
+  yPos = (doc as any).lastAutoTable.finalY + 6;
 
-  // Check page overflow before Section 5
+  // The one line that answers "is the plan covered?" without reading the table above: how many
+  // devices are in reach, how many are dead zones, and how the mesh chains out from the gateway.
+  const coverageSummary =
+    zigbeeStatus.totalDevices === 0
+      ? 'Coverage: no placed devices on this project yet, so there is nothing to cover.'
+      : zigbeeStatus.deadZoneCount === 0
+      ? `Coverage: all ${zigbeeStatus.totalDevices} placed device(s) in reach (100%) · no dead zones` +
+        (zigbeeStatus.awaitingCoordinatorCount > 0
+          ? ` · ${zigbeeStatus.awaitingCoordinatorCount} on a sheet with no gateway yet`
+          : '') +
+        ` · mesh ${zigbeeStatus.meshStats.depth} hop(s) deep: ${zigbeeStatus.meshStats.directToHub} direct to the gateway, ` +
+        `${zigbeeStatus.meshStats.viaSwitch} through a switch, ${zigbeeStatus.meshStats.viaRepeater} through a repeater.`
+      : `Coverage: ${zigbeeStatus.inRangeCount} of ${zigbeeStatus.totalDevices} placed device(s) in reach ` +
+        `(${zigbeeStatus.coveragePercentage}%) · ${zigbeeStatus.deadZoneCount} dead zone(s)` +
+        (zigbeeStatus.awaitingCoordinatorCount > 0
+          ? ` · ${zigbeeStatus.awaitingCoordinatorCount} on a sheet with no gateway yet`
+          : '') +
+        ` · mesh ${zigbeeStatus.meshStats.depth} hop(s) deep: ${zigbeeStatus.meshStats.directToHub} direct to the gateway, ` +
+        `${zigbeeStatus.meshStats.viaSwitch} through a switch, ${zigbeeStatus.meshStats.viaRepeater} through a repeater.`;
+
+  doc.setFillColor(zigbeeStatus.deadZoneCount > 0 ? 254 : 236, zigbeeStatus.deadZoneCount > 0 ? 243 : 253, zigbeeStatus.deadZoneCount > 0 ? 199 : 245);
+  doc.setDrawColor(zigbeeStatus.deadZoneCount > 0 ? 217 : 16, zigbeeStatus.deadZoneCount > 0 ? 119 : 185, zigbeeStatus.deadZoneCount > 0 ? 6 : 129);
+  const summaryLines = doc.splitTextToSize(coverageSummary, pageWidth - margin * 2 - 8);
+  doc.roundedRect(margin, yPos, pageWidth - margin * 2, summaryLines.length * 4 + 6, 1.5, 1.5, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.5);
+  doc.setTextColor(zigbeeStatus.deadZoneCount > 0 ? 146 : 6, zigbeeStatus.deadZoneCount > 0 ? 64 : 95, zigbeeStatus.deadZoneCount > 0 ? 14 : 70);
+  doc.text(summaryLines, margin + 4, yPos + 4.5);
+  yPos += summaryLines.length * 4 + 9;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    'Coverage is the model\u2019s own estimate from the drawing scale, the indoor reach and the wall factor; it is not a site survey.',
+    margin,
+    yPos
+  );
+  yPos += 9;
+
   if (yPos > pageHeight - 55) {
     doc.addPage();
     yPos = 18;
@@ -659,22 +795,164 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       doc.setTextColor(148, 163, 184);
       doc.text(`File: ${drawing.name} · Format: ${drawing.fileType.toUpperCase()}`, margin, 18);
 
-      // Devices shown on this sheet only; the floor total is printed in the floor table instead.
-      const floorDetections = project.detections.filter(d => d.drawingId === drawing.id);
+      // This sheet's own devices, with the mesh verdict already attached to each one.
+      const sheetPage = drawing.activePage || 1;
+      const floorDetections = zigbeeStatus.evaluatedDetections.filter(
+        d => d.drawingId === drawing.id && (d.pageNumber || 1) === sheetPage
+      );
+      const sheetHubs = zigbeeStatus.effectiveHubs.filter(
+        h => h.drawingId === drawing.id && (h.pageNumber || 1) === sheetPage
+      );
+      const sheetLinks = zigbeeStatus.meshLinks.filter(
+        link => link.drawingId === drawing.id && link.pageNumber === sheetPage
+      );
 
       try {
-        const imgData = drawing.dataUrl;
-        const imgWidth = pageWidth - margin * 2;
-        const imgHeight = 175;
-        doc.addImage(imgData, 'PNG', margin, 28, imgWidth, imgHeight);
+        // Keep the sheet's own proportions: a squashed drawing puts the heat map in the wrong
+        // place, because the overlay is read in the same 0..1000 space as the devices.
+        const maxWidth = pageWidth - margin * 2;
+        const maxHeight = 175;
+        const aspect =
+          drawing.coordinateAspect ||
+          (drawing.imageWidth && drawing.imageHeight && drawing.imageWidth > 0
+            ? drawing.imageHeight / drawing.imageWidth
+            : 0.65);
+        let imgWidth = maxWidth;
+        let imgHeight = imgWidth * aspect;
+        if (imgHeight > maxHeight) {
+          imgHeight = maxHeight;
+          imgWidth = maxHeight / aspect;
+        }
+        const originX = margin + (maxWidth - imgWidth) / 2;
+        const originY = 28;
+        doc.addImage(drawing.dataUrl, 'PNG', originX, originY, imgWidth, imgHeight);
 
-        doc.setFontSize(8);
-        doc.setTextColor(71, 85, 105);
+        const px = (x: number) => originX + (x / 1000) * imgWidth;
+        const py = (y: number) => originY + (y / 1000) * imgHeight;
+        const radius = zigbeeStatus.normalizedRadius;
+        const intensity = Math.max(0.6, project.zigbeeConfig.heatwaveIntensity || 0.8);
+
+        // 1. The heat overlay, over the drawing, exactly where the viewer draws it. It is clipped
+        // to the sheet, so a gateway near a wall glows across the plan and not across the page.
+        doc.saveGraphicsState();
+        doc.rect(originX, originY, imgWidth, imgHeight, null);
+        doc.clip();
+        doc.discardPath();
+        for (const hub of sheetHubs) {
+          for (const stops of GATEWAY_CLOUD) {
+            const share = stops === GATEWAY_CLOUD[0] ? 1 : stops === GATEWAY_CLOUD[1] ? 0.8 : 0.5;
+            drawSignalCloud(
+              doc,
+              px(hub.x),
+              py(hub.y),
+              (radius * share / 1000) * imgWidth,
+              (radius * share / 1000) * imgHeight,
+              stops,
+              intensity * 0.55
+            );
+          }
+        }
+        for (const repeater of floorDetections.filter(d => d.category === 'repeater' && d.x !== null && d.y !== null)) {
+          drawSignalCloud(
+            doc,
+            px(repeater.x as number),
+            py(repeater.y as number),
+            (radius * 0.7 / 1000) * imgWidth,
+            (radius * 0.7 / 1000) * imgHeight,
+            REPEATER_CLOUD,
+            intensity * 0.45
+          );
+        }
+
+        doc.restoreGraphicsState();
+
+        // 2. The mesh links: each device to the node it reads from.
+        for (const link of sheetLinks) {
+          doc.setDrawColor(link.estimated ? 245 : 14, link.estimated ? 158 : 165, link.estimated ? 11 : 233);
+          doc.setLineWidth(link.hop > 1 ? 0.18 : 0.28);
+          doc.setLineDashPattern(link.estimated ? [0.8, 0.6] : [], 0);
+          doc.line(px(link.x1), py(link.y1), px(link.x2), py(link.y2));
+        }
+        doc.setLineDashPattern([], 0);
+
+        // 3. The devices, as marks on the sheet, each with the name the panel uses.
+        const categoryColour: Record<string, [number, number, number]> = {
+          light_switch: [2, 132, 199],
+          dimmer: [124, 58, 237],
+          double_dimmer: [124, 58, 237],
+          shutter_switch: [5, 150, 105],
+          ac_control: [217, 119, 6],
+          repeater: [13, 148, 136],
+          gateway: [147, 51, 234],
+          unclassified: [225, 29, 72],
+        };
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(3.6);
+        for (const device of floorDetections) {
+          if (device.x === null || device.y === null) continue;
+          const [r, g, b] = categoryColour[device.category] || [100, 116, 139];
+          const dead = device.zigbeeSignalLevel === 'unreachable';
+          if (dead) {
+            doc.setDrawColor(225, 29, 72);
+            doc.setLineWidth(0.35);
+            doc.circle(px(device.x), py(device.y), 1.7, 'S');
+          }
+          doc.setFillColor(r, g, b);
+          doc.setDrawColor(255, 255, 255);
+          doc.setLineWidth(0.25);
+          doc.circle(px(device.x), py(device.y), 1.05, 'FD');
+          if (device.meshLabel) {
+            doc.setTextColor(30, 41, 59);
+            doc.text(device.meshLabel, px(device.x) + 1.4, py(device.y) - 1.2);
+          }
+        }
+
+        // 4. The gateways themselves.
+        for (const [hubIndex, hub] of sheetHubs.entries()) {
+          doc.setFillColor(126, 34, 206);
+          doc.setDrawColor(255, 255, 255);
+          doc.setLineWidth(0.35);
+          doc.rect(px(hub.x) - 1.8, py(hub.y) - 1.8, 3.6, 3.6, 'FD');
+          doc.setTextColor(30, 41, 59);
+          doc.setFontSize(4.4);
+          doc.text(
+            hub.id.startsWith('hub-suggested') ? `GW ${hubIndex + 1} (suggested)` : `GW ${hubIndex + 1}`,
+            px(hub.x) + 2.8,
+            py(hub.y) - 2.4
+          );
+        }
+
+        // 5. What the page is showing, in one line each.
+        const inReach = floorDetections.filter(d => d.zigbeeSignalLevel !== 'unreachable').length;
+        const deadZones = floorDetections.filter(d => d.zigbeeSignalLevel === 'unreachable').length;
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.setTextColor(15, 23, 42);
         doc.text(
-          `Floor Plan: ${drawing.name} · Annotated with ${floorDetections.length} devices on this level.`,
+          `Floor Plan: ${drawing.name} · ${floorDetections.length} device(s) marked on this sheet` +
+            (sheetHubs.length > 0 ? ` · ${sheetHubs.length} gateway(s) placed` : ' · no gateway on this sheet'),
           margin,
           210
         );
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(6.8);
+        doc.setTextColor(71, 85, 105);
+        const appendixLines = [
+          sheetHubs.length > 0
+            ? `Heat map: ${project.zigbeeConfig.indoorRadiusMeters} m indoor reach × ${project.zigbeeConfig.wallType.replace(/_/g, ' ')} wall factor = ${zigbeeStatus.effectiveRadiusMeters} m effective · ${inReach} of ${floorDetections.length} in reach, ${deadZones} dead zone(s).`
+            : 'No gateway is placed on this sheet, so no heat map is drawn: the coverage model has nothing to radiate from here.',
+          `Mesh links (thin blue lines): ${floorDetections.filter(d => d.meshParent?.kind === 'hub').length} device(s) read from a gateway, ` +
+            `${floorDetections.filter(d => d.meshParent?.kind === 'switch').length} from a switch, ` +
+            `${floorDetections.filter(d => d.meshParent?.kind === 'repeater').length} from a repeater. ` +
+            'Amber dashed lines are floor-level estimates across sheets.',
+        ];
+        let lineY = 215;
+        for (const line of appendixLines) {
+          for (const wrapped of doc.splitTextToSize(line, pageWidth - margin * 2)) {
+            doc.text(wrapped, margin, lineY);
+            lineY += 3.4;
+          }
+        }
       } catch (e) {
         console.warn(`Failed to embed drawing image for ${drawing.name} in PDF:`, e);
       }

@@ -11,6 +11,7 @@ export type DeviceCategory =
   | 'shutter_switch'
   | 'ac_control'
   | 'gateway'
+  | 'repeater'
   | 'light_socket'
   | 'floor_light_socket'
   | 'unclassified';
@@ -102,6 +103,44 @@ export interface DeviceDetection {
   zigbeeSignalLevel?: 'strong' | 'good' | 'marginal' | 'unreachable';
   distanceToHubOrRouterMeters?: number;
   meshHopCount?: number;
+  /** What this device actually reads from: the gateway, a named switch, or a repeater. */
+  meshParent?: MeshParentLink;
+  /** Short name of the device inside the mesh tree, e.g. "SW 3" or "RPT 1". */
+  meshLabel?: string;
+}
+
+export type MeshParentKind = 'hub' | 'switch' | 'repeater';
+
+/**
+ * One link of the mesh tree. Every device has exactly one parent, and its hop count is the
+ * parent's hop plus one, so the number in the report is a chain, not a distance band.
+ */
+export interface MeshParentLink {
+  kind: MeshParentKind;
+  id: string;
+  label: string;
+  /** Metres from the device to its parent, when both sit on the same sheet. */
+  distanceMeters?: number;
+  /** True when the parent is a suggested position, or a coordinator on another sheet of the floor. */
+  estimated?: boolean;
+}
+
+/** A drawn link from a parent to the device that reads from it. */
+export interface MeshLink {
+  parentId: string;
+  parentLabel: string;
+  parentKind: MeshParentKind;
+  childId: string;
+  childLabel: string;
+  hop: number;
+  drawingId: string;
+  pageNumber: number;
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  dead: boolean;
+  estimated: boolean;
 }
 
 export interface ZigbeeHub {
@@ -241,6 +280,9 @@ export interface DeviceCountSummary {
   gateways: {
     totalUnits: number;
   };
+  repeaters: {
+    totalUnits: number;
+  };
   dimmers: {
     totalUnits: number;
     doubleUnits: number;
@@ -270,6 +312,7 @@ export interface RoomBreakdownRow {
   shutters: number;
   acControls: number;
   gateways: number;
+  repeaters: number;
   dimmers: number;
   lightPoints: number;
   unclassified: number;
@@ -294,6 +337,7 @@ export interface FloorBreakdownRow {
   shutters: number;
   acControls: number;
   gateways: number;
+  repeaters: number;
   dimmers: number;
   lightPoints: number;
   unclassified: number;

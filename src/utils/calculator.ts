@@ -3,6 +3,7 @@ import {
   DeviceCountSummary,
   DrawingFile,
   isLoadPoint,
+  MeshLink,
   RoomBreakdownRow,
   ZigbeeProjectConfig,
   ZigbeeHub,
@@ -14,6 +15,8 @@ import { withoutDuplicateSheets } from './sheetIdentity';
  * symbol cannot, so it is not counted as a router (that used to inflate coverage).
  */
 export function isMeshRouter(detection: DeviceDetection): boolean {
+  // A repeater exists for no other reason than to carry the mesh, so it is always a router.
+  if (detection.category === 'repeater') return true;
   if (!detection.isZigbeeRouter) return false;
   return (
     detection.category === 'light_switch' ||
@@ -61,6 +64,9 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
       breakdownByType: {},
     },
     gateways: {
+      totalUnits: 0,
+    },
+    repeaters: {
       totalUnits: 0,
     },
     dimmers: {
@@ -146,6 +152,8 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
       summary.acControls.breakdownByType[typeKey] = (summary.acControls.breakdownByType[typeKey] || 0) + 1;
     } else if (item.category === 'gateway') {
       summary.gateways.totalUnits++;
+    } else if (item.category === 'repeater') {
+      summary.repeaters.totalUnits++;
     } else if (item.category === 'dimmer') {
       summary.dimmers.totalUnits++;
     } else if (item.category === 'double_dimmer') {
@@ -180,6 +188,7 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
         shutters: 0,
         acControls: 0,
         gateways: 0,
+        repeaters: 0,
         dimmers: 0,
         lightPoints: 0,
         unclassified: 0,
@@ -216,6 +225,8 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
       row.acControls++;
     } else if (item.category === 'gateway') {
       row.gateways++;
+    } else if (item.category === 'repeater') {
+      row.repeaters++;
     } else if (item.category === 'dimmer' || item.category === 'double_dimmer') {
       row.dimmers++;
     } else if (item.category === 'light_socket' || item.category === 'floor_light_socket') {
@@ -292,6 +303,9 @@ export function calculateZigbeeMeshStatus(
   // A sheet uploaded twice is one sheet: its devices must not be counted twice.
   detections = withoutDuplicateSheets(detections, drawings);
   const coordinators = collectCoordinatorHubs(detections, config.hubs);
+  // A gateway drawn on the plan IS the coordinator, so it is not a node that has to be covered:
+  // counting it as a device made the mesh look 100% covered and gave it a parent of itself.
+  const meshDevices = detections.filter(device => device.category !== 'gateway');
 
   // A page that carries devices but no coordinator is not "0% covered": the app already works out
   // the position it would put there, so coverage is reported for that position and labelled as
@@ -305,7 +319,7 @@ export function calculateZigbeeMeshStatus(
   );
   // One coordinator per floor: the sheet with the most devices on that floor carries the position.
   const byFloor = new Map<string, DeviceDetection[]>();
-  for (const device of detections) {
+  for (const device of meshDevices) {
     if (device.x === null || device.y === null) continue;
     const floor = floorOfDevice(device);
     const list = byFloor.get(floor);
@@ -366,8 +380,226 @@ export function calculateZigbeeMeshStatus(
   // a gateway. Counting them as dead zones put a warning on a plan where everything was covered.
   let awaitingCoordinatorCount = 0;
 
-  // Map each detection to its nearest hub or router
-  const evaluatedDetections = detections.map(device => {
+  // ---------------------------------------------------------------------------------------------
+  // The mesh tree: what every device actually reads from.
+  //
+  // The rule he gave: a repeater connects to the hub or to the nearest switch; a switch connects to
+  // the hub, and when it is too far it connects to another switch or to a repeater. So each device
+  // gets one named parent, the hop count is the parent's hop plus one, and the tree grows outwards
+  // from the gateway one level at a time. It no longer takes whichever of "distance to hub" and
+  // "0.9 x distance to a router" happened to be smaller, which gave a hop number with no link.
+  // ---------------------------------------------------------------------------------------------
+  const sheetKey = (item: { drawingId: string; pageNumber?: number }) =>
+    `${item.drawingId}:${item.pageNumber || 1}`;
+  const sheetDevices = new Map<string, DeviceDetection[]>();
+  for (const device of meshDevices) {
+    if (device.x === null || device.y === null) continue;
+    const key = sheetKey(device);
+    const list = sheetDevices.get(key);
+    if (list) list.push(device);
+    else sheetDevices.set(key, [device]);
+  }
+
+  interface TreeNode {
+    id: string;
+    kind: 'hub' | 'switch' | 'repeater';
+    label: string;
+    x: number;
+    y: number;
+    hop: number;
+    estimated: boolean;
+  }
+
+  const meshLabels = new Map<string, string>();
+  const treeNodeOf = new Map<string, TreeNode>();
+  const parentOfDevice = new Map<string, { node: TreeNode; distanceMeters?: number; estimated: boolean }>();
+  const meshLinks: MeshLink[] = [];
+
+  const metresBetween = (
+    a: { x: number; y: number },
+    b: { x: number; y: number },
+    drawingId: string
+  ) => {
+    const dyScale = metersPerUnit * scaleFor(drawingId);
+    const dx = (a.x - b.x) * metersPerUnit;
+    const dy = (a.y - b.y) * dyScale;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+
+  const readingOrder = (list: DeviceDetection[]) =>
+    [...list].sort(
+      (a, b) =>
+        (a.y as number) - (b.y as number) ||
+        (a.x as number) - (b.x as number) ||
+        a.id.localeCompare(b.id)
+    );
+
+  // Short names, numbered per sheet in reading order, so "SW 3" on the drawing is "SW 3" in the panel.
+  for (const [, list] of sheetDevices) {
+    let switches = 0;
+    let repeaters = 0;
+    let nodes = 0;
+    for (const device of readingOrder(list)) {
+      if (device.category === 'gateway') continue;
+      if (device.category === 'repeater') {
+        repeaters += 1;
+        meshLabels.set(device.id, `RPT ${repeaters}`);
+      } else if (isMeshRouter(device)) {
+        switches += 1;
+        meshLabels.set(device.id, `SW ${switches}`);
+      } else {
+        nodes += 1;
+        meshLabels.set(device.id, `NODE ${nodes}`);
+      }
+    }
+  }
+
+  const hubLabel = (hub: ZigbeeHub, index: number): string => {
+    if (hub.id.startsWith('hub-suggested')) return `GW ${index + 1} (suggested)`;
+    if (hub.id.startsWith('hub-from-plan')) return `GW ${index + 1} (on the plan)`;
+    const name = (hub.name || '').trim();
+    return name.length > 0 ? name : `GW ${index + 1}`;
+  };
+
+  for (const [key, list] of sheetDevices) {
+    const first = list[0];
+    const drawingId = first.drawingId;
+    const pageNumber = first.pageNumber || 1;
+    const sheetHubs = hubs.filter(
+      hub => hub.drawingId === drawingId && (hub.pageNumber || 1) === pageNumber
+    );
+    const hubNodes: TreeNode[] = sheetHubs.map((hub, index) => ({
+      id: hub.id,
+      kind: 'hub',
+      label: hubLabel(hub, index),
+      x: hub.x,
+      y: hub.y,
+      hop: 0,
+      estimated: hub.id.startsWith('hub-suggested'),
+    }));
+
+    const ordered = readingOrder(list);
+    const byId = new Map(ordered.map(device => [device.id, device]));
+    const remaining = new Set(ordered.map(device => device.id));
+    let assigned: TreeNode[] = [...hubNodes];
+
+    // One pass per hop level. Within a pass every device picks its parent from the nodes that were
+    // already reachable before the pass, so a device never attaches to something that only became
+    // reachable in the same round, and the result does not depend on array order.
+    for (let pass = 0; pass < 8 && remaining.size > 0; pass++) {
+      const snapshot = [...assigned];
+      if (snapshot.length === 0) break;
+      const candidates = [...remaining]
+        .map(id => byId.get(id)!)
+        .sort((a, b) => {
+          const nearest = (device: DeviceDetection) =>
+            Math.min(...snapshot.map(node => metresBetween(device as { x: number; y: number }, node, drawingId)));
+          const delta = nearest(a) - nearest(b);
+          return delta !== 0 ? delta : a.id.localeCompare(b.id);
+        });
+
+      const added: TreeNode[] = [];
+      for (const device of candidates) {
+        const isRepeater = device.category === 'repeater';
+        let best: { node: TreeNode; distance: number } | null = null;
+        for (const node of snapshot) {
+          // A repeater reads from the gateway or from a switch; never from another repeater.
+          if (isRepeater && node.kind === 'repeater') continue;
+          const distance = metresBetween(device as { x: number; y: number }, node, drawingId);
+          if (distance > effectiveRadiusMeters) continue;
+          if (
+            !best ||
+            node.hop < best.node.hop ||
+            (node.hop === best.node.hop && distance < best.distance)
+          ) {
+            best = { node, distance };
+          }
+        }
+        if (!best) continue;
+
+        const label = meshLabels.get(device.id) || device.id;
+        parentOfDevice.set(device.id, {
+          node: best.node,
+          // A suggested gateway sits on the centroid of the devices, so the distance to it is not a
+          // measurement: the link is shown, the metres are not.
+          distanceMeters: best.node.estimated ? undefined : best.distance,
+          estimated: best.node.estimated,
+        });
+        treeNodeOf.set(device.id, {
+          id: device.id,
+          kind: isRepeater ? 'repeater' : 'switch',
+          label,
+          x: device.x as number,
+          y: device.y as number,
+          hop: best.node.hop + 1,
+          estimated: best.node.estimated,
+        });
+        meshLinks.push({
+          parentId: best.node.id,
+          parentLabel: best.node.label,
+          parentKind: best.node.kind,
+          childId: device.id,
+          childLabel: label,
+          hop: best.node.hop + 1,
+          drawingId,
+          pageNumber,
+          x1: best.node.x,
+          y1: best.node.y,
+          x2: device.x as number,
+          y2: device.y as number,
+          dead: false,
+          estimated: best.node.estimated,
+        });
+        added.push(treeNodeOf.get(device.id)!);
+        remaining.delete(device.id);
+      }
+
+      if (added.length === 0) break;
+      assigned = [...assigned, ...added];
+    }
+
+    // A device left over on this sheet is served by the floor's coordinator on another sheet. The
+    // two sheets are separate coordinate spaces, so no link is drawn: it is an estimate, and the
+    // screen and the report both say so.
+    if (remaining.size > 0) {
+      const floor = first.floorId || floorOfDrawing(drawingId);
+      const floorHub = hubs.find(
+        hub =>
+          (hub.floorId || floorOfDrawing(hub.drawingId)) === floor &&
+          !(hub.drawingId === drawingId && (hub.pageNumber || 1) === pageNumber)
+      );
+      if (floorHub) {
+        const index = hubs.indexOf(floorHub);
+        const node: TreeNode = {
+          id: floorHub.id,
+          kind: 'hub',
+          label: hubLabel(floorHub, index),
+          x: floorHub.x,
+          y: floorHub.y,
+          hop: 1,
+          estimated: true,
+        };
+        for (const id of remaining) {
+          const device = byId.get(id)!;
+          parentOfDevice.set(id, { node, estimated: true });
+          treeNodeOf.set(id, {
+            id,
+            kind: device.category === 'repeater' ? 'repeater' : 'switch',
+            label: meshLabels.get(id) || id,
+            x: device.x as number,
+            y: device.y as number,
+            hop: 2,
+            estimated: true,
+          });
+        }
+      }
+    }
+
+    void key;
+  }
+
+  // Map each device to the node it reads from, and to the signal on that link.
+  const evaluatedDetections = meshDevices.map(device => {
     if (device.x === null || device.y === null) {
       return {
         ...device,
@@ -393,7 +625,7 @@ export function calculateZigbeeMeshStatus(
 
     // Also check distance to nearest Zigbee Router (mains powered switch)
     let minDistanceToRouter = Infinity;
-    for (const other of detections) {
+    for (const other of meshDevices) {
       if (other.id === device.id) continue;
       if (!isMeshRouter(other)) continue;
       if (other.x === null || other.y === null) continue;
@@ -427,20 +659,24 @@ export function calculateZigbeeMeshStatus(
       : Infinity;
 
     let signalLevel: 'strong' | 'good' | 'marginal' | 'unreachable' = 'unreachable';
-    let hopCount = 1;
 
-    if (effectiveDistance <= effectiveRadiusMeters * 0.5) {
-      signalLevel = 'strong';
-      hopCount = minDistanceToHub <= effectiveRadiusMeters ? 1 : 2;
-    } else if (effectiveDistance <= effectiveRadiusMeters * 0.8) {
+    // The signal is the quality of the link the device actually has, not a band picked from a
+    // distance to something it is not connected to. A device with no parent is a dead zone.
+    const tree = treeNodeOf.get(device.id);
+    const parent = parentOfDevice.get(device.id);
+    if (parent && parent.distanceMeters !== undefined) {
+      const link = parent.distanceMeters;
+      signalLevel =
+        link <= effectiveRadiusMeters * 0.5
+          ? 'strong'
+          : link <= effectiveRadiusMeters * 0.8
+          ? 'good'
+          : 'marginal';
+    } else if (parent) {
+      // A link to a coordinator on another sheet of the floor: estimated, so it is never "strong".
       signalLevel = 'good';
-      hopCount = minDistanceToHub <= effectiveRadiusMeters ? 1 : 2;
-    } else if (effectiveDistance <= effectiveRadiusMeters) {
-      signalLevel = 'marginal';
-      hopCount = minDistanceToHub <= effectiveRadiusMeters ? 1 : 3;
     } else {
       signalLevel = 'unreachable';
-      hopCount = 0;
     }
 
     const isConnected = signalLevel !== 'unreachable';
@@ -448,15 +684,28 @@ export function calculateZigbeeMeshStatus(
     else if (!hasHubOnPage && !hasHubOnFloor) awaitingCoordinatorCount++;
     else deadZoneCount++;
 
+    const linkDistance =
+      parent && parent.distanceMeters !== undefined ? Math.round(parent.distanceMeters * 10) / 10 : undefined;
+
     return {
       ...device,
       zigbeeSignalLevel: signalLevel,
-      distanceToHubOrRouterMeters: Number.isFinite(effectiveDistance) ? Math.round(effectiveDistance * 10) / 10 : undefined,
-      meshHopCount: hopCount,
+      distanceToHubOrRouterMeters: linkDistance,
+      meshHopCount: tree ? tree.hop : 0,
+      meshLabel: meshLabels.get(device.id),
+      meshParent: parent
+        ? {
+            kind: parent.node.kind,
+            id: parent.node.id,
+            label: parent.node.label,
+            distanceMeters: linkDistance,
+            estimated: parent.estimated || undefined,
+          }
+        : undefined,
     };
   });
 
-  const totalDevices = detections.length;
+  const totalDevices = meshDevices.length;
   const coveragePercentage = totalDevices > 0 ? Math.round((inRangeCount / totalDevices) * 100) : 0;
   const maxNodesPerHub = hubs.length > 0 ? hubs[0].maxChildNodes : 100;
   const recommendedHubs =
@@ -464,8 +713,24 @@ export function calculateZigbeeMeshStatus(
       ? Math.max(1, Math.ceil(totalDevices / maxNodesPerHub), coordinators.coordinatorCount + suggestedHubs.length)
       : 0;
 
+  const parents = [...parentOfDevice.values()];
+  const meshStats = {
+    /** Longest chain from a coordinator to a device, in hops. */
+    depth: treeNodeOf.size > 0 ? Math.max(...[...treeNodeOf.values()].map(node => node.hop)) : 0,
+    directToHub: parents.filter(entry => entry.node.kind === 'hub').length,
+    viaSwitch: parents.filter(entry => entry.node.kind === 'switch').length,
+    viaRepeater: parents.filter(entry => entry.node.kind === 'repeater').length,
+    repeaters: meshDevices.filter(device => device.category === 'repeater').length,
+    /** Placed devices the model could not attach to anything. */
+    unparented: evaluatedDetections.filter(device => !device.meshParent).length,
+    estimatedLinks: parents.filter(entry => entry.estimated).length,
+  };
+
   return {
     evaluatedDetections,
+    /** Every parent-child link of the mesh tree, for drawing the real hops on the plan. */
+    meshLinks,
+    meshStats,
     totalDevices,
     inRangeCount,
     deadZoneCount,
@@ -550,6 +815,7 @@ export function calculateFloorBreakdown(
     let shutters = 0;
     let acControls = 0;
     let gateways = 0;
+    let repeaters = 0;
     let dimmers = 0;
     let lightPoints = 0;
     let unclassified = 0;
@@ -581,6 +847,8 @@ export function calculateFloorBreakdown(
         acControls++;
       } else if (d.category === 'gateway') {
         gateways++;
+      } else if (d.category === 'repeater') {
+        repeaters++;
       } else if (d.category === 'dimmer' || d.category === 'double_dimmer') {
         dimmers++;
       } else if (d.category === 'light_socket' || d.category === 'floor_light_socket') {
@@ -606,6 +874,7 @@ export function calculateFloorBreakdown(
       shutters,
       acControls,
       gateways,
+      repeaters,
       dimmers,
       lightPoints,
       unclassified,

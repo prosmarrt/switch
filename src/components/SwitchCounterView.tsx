@@ -165,6 +165,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   const shutterDetections = currentDetections.filter(d => d.category === 'shutter_switch');
   const acDetections = currentDetections.filter(d => d.category === 'ac_control');
   const gatewayDetections = currentDetections.filter(d => d.category === 'gateway');
+  const repeaterDetections = currentDetections.filter(d => d.category === 'repeater');
 
   // Run switch auto-detection strictly via server API with deterministic client-side counter
   /**
@@ -478,6 +479,9 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
             </span>
             <span className="text-[11px] text-purple-400 font-mono">
               Gateways on plan: {gatewayDetections.length}
+            </span>
+            <span className="text-[11px] text-teal-400 font-mono">
+              Repeaters: {repeaterDetections.length}
             </span>
             {needsReviewDetections.length > 0 && (
               <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold text-[11px]">
@@ -1181,6 +1185,7 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                     const isShutter = det.category === 'shutter_switch';
                     const isAc = det.category === 'ac_control';
                     const isGateway = det.category === 'gateway';
+                    const isRepeater = det.category === 'repeater';
 
                     const pinColor = is1G ? '#0284c7' :
                                      is2G ? '#2563eb' :
@@ -1189,9 +1194,10 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                                      isUnclearLight ? '#d97706' :
                                      isShutter ? '#059669' :
                                      isAc ? '#d97706' :
+                                     isRepeater ? '#0d9488' :
                                      isGateway ? '#9333ea' : '#64748b';
 
-                    const baseLabel = is1G ? '1G' : is2G ? '2G' : is3G ? '3G' : is4G ? '4G' : isUnclearLight ? '?G' : isShutter ? 'SH' : isAc ? 'AC' : isGateway ? 'GW' : '?';
+                    const baseLabel = is1G ? '1G' : is2G ? '2G' : is3G ? '3G' : is4G ? '4G' : isUnclearLight ? '?G' : isShutter ? 'SH' : isAc ? 'AC' : isRepeater ? 'RPT' : isGateway ? 'GW' : '?';
                     const waySuffix = det.category === 'light_switch'
                       ? det.way === 'twoWay' ? '-2W' : det.way === 'oneWay' ? '-1W' : ''
                       : '';
