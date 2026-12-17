@@ -253,11 +253,21 @@ export const ProtocolSelectorModal: React.FC<ProtocolSelectorModalProps> = ({
                 <strong className="text-indigo-300">
                   {SWITCH_HARDWARE_TYPES[selectedHardware].name}
                 </strong>{' '}
-                communicating via{' '}
-                <strong className="text-sky-300 uppercase">
-                  {SMART_PROTOCOLS[selectedProtocol].name}
-                </strong>
-                . This configures the Tender BOQ, PDF Report, and equipment bill.
+                {selectedHardware === 'knx_panel' ? (
+                  <>
+                    on the <strong className="text-amber-300 uppercase">KNX Bus</strong> (wired: one bus cable
+                    carries both the keys and the actuators).
+                  </>
+                ) : (
+                  <>
+                    communicating via{' '}
+                    <strong className="text-sky-300 uppercase">
+                      {SMART_PROTOCOLS[selectedProtocol].name}
+                    </strong>
+                    .
+                  </>
+                )}{' '}
+                This configures the Tender BOQ, PDF Report, and equipment bill.
               </p>
             </div>
 
@@ -274,7 +284,7 @@ export const ProtocolSelectorModal: React.FC<ProtocolSelectorModalProps> = ({
                   Update all existing devices ({project.detections.length})
                 </span>
                 <span className="text-[10px] text-slate-400 block">
-                  Converts existing switches to {SMART_PROTOCOLS[selectedProtocol].shortName} & {SWITCH_HARDWARE_TYPES[selectedHardware].shortName}
+                  Converts existing switches to {selectedHardware === 'knx_panel' ? 'KNX Bus' : SMART_PROTOCOLS[selectedProtocol].shortName} & {SWITCH_HARDWARE_TYPES[selectedHardware].shortName}
                 </span>
               </div>
             </label>
@@ -287,7 +297,7 @@ export const ProtocolSelectorModal: React.FC<ProtocolSelectorModalProps> = ({
           <div className="text-xs text-slate-400 flex items-center gap-2">
             <span>Selected combo:</span>
             <span className="px-2 py-0.5 rounded font-mono text-[11px] font-bold bg-sky-500/10 text-sky-300 border border-sky-500/30 uppercase">
-              {selectedProtocol}
+              {selectedHardware === 'knx_panel' ? 'KNX' : selectedProtocol}
             </span>
             <span>+</span>
             <span className="px-2 py-0.5 rounded font-mono text-[11px] font-bold bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
