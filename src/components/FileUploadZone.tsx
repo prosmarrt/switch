@@ -459,7 +459,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                 : 'No other drawing is waiting. '}
               One Gemini request runs at a time, {Math.round(minGapMs / 1000)}s apart
               ({Math.max(1, Math.round(60000 / Math.max(minGapMs, 1)))} per minute).
-              If Gemini stays busy through its retries, the card offers an offline read you can accept; nothing is counted without you choosing it.
+              If Gemini stays busy through its retries, nothing is counted: retry when the quota clears. The offline counter is not offered on this card because it is still too slow on a full page.
             </p>
           </div>
         </div>
@@ -754,18 +754,10 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
                       </button>
                     )}
 
-                    {/* Gemini could not read it: offer the offline counter as an explicit choice */}
-                    {drawing.status === 'error' && drawing.fileType !== 'dxf' && (
-                      <button
-                        onClick={() => runAnalysis(drawing, 'local')}
-                        disabled={isBusy}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/40 text-xs font-semibold rounded-lg transition-colors disabled:opacity-50"
-                        title="Count the sheet in the browser with no AI. The result is labelled approximate and must be checked before it is quoted."
-                      >
-                        <ShieldOff className="w-3.5 h-3.5" />
-                        Read offline instead
-                      </button>
-                    )}
+                    {/* The offline counter is not offered here: on a 1600 px page the pixel sweep
+                        still runs for over a minute in the browser, which reads as a hang. It is
+                        reachable from the viewer's Scan / Count, and it needs speeding up before
+                        it can be offered as a fallback on this card. */}
 
                     {/* DXF: nothing to run, the geometry was already read */}
                     {drawing.fileType === 'dxf' && (
