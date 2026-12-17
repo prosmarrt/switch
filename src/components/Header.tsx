@@ -35,6 +35,8 @@ import { withoutDuplicateSheets } from '../utils/sheetIdentity';
 
 interface HeaderProps {
   currentProject: Project;
+  /** The sheet on screen, so the counter badge and the drawing's own total agree. */
+  activeDrawingId?: string;
   allProjects: Project[];
   activeTab: 'viewer' | 'counter' | 'floors' | 'review' | 'summary' | 'zigbee' | 'files';
   saveStatus: 'saved' | 'saving' | 'failed';
@@ -56,6 +58,7 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   currentProject,
+  activeDrawingId,
   allProjects,
   activeTab,
   saveStatus,
@@ -87,7 +90,15 @@ export const Header: React.FC<HeaderProps> = ({
   const activeProtocol = currentProject.defaultProtocol || 'zigbee';
   const activeHardware = currentProject.defaultSwitchHardwareType || 'touch_push';
 
-  const lightSwitches = currentProject.detections.filter(d => d.category === 'light_switch');
+  // The badge counts the sheet on screen, not the whole project: the drawing shows its own total
+  // underneath, and two different numbers for the same switches read as a bug.
+  const badgeDrawing =
+    currentProject.drawings.find(drawing => drawing.id === activeDrawingId) || currentProject.drawings[0];
+  const badgePage = badgeDrawing?.activePage || 1;
+  const badgeDetections = withoutDuplicateSheets(currentProject.detections, currentProject.drawings).filter(
+    d => !badgeDrawing || (d.drawingId === badgeDrawing.id && (d.pageNumber === badgePage || !d.pageNumber))
+  );
+  const lightSwitches = badgeDetections.filter(d => d.category === 'light_switch');
   const totalLightSwitches = lightSwitches.length;
   const totalLightingGangs = lightSwitches.reduce((acc, d) => acc + (d.gangCount || 1), 0);
   const floorsCount = currentProject.floors?.length || 1;

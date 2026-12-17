@@ -762,6 +762,7 @@ export default function App() {
       {/* Top Bar Header */}
       <Header
         currentProject={currentProject}
+        activeDrawingId={activeDrawingId}
         allProjects={projects}
         activeTab={activeTab}
         saveStatus={saveStatus}
