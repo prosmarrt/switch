@@ -1194,7 +1194,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                         : 'bg-rose-600/90 border-rose-300 text-white'
                     }`}
                   >
-                    {covered}/{total} devices{dead > 0 ? ` · ${dead} not covered` : ' · all covered'}
+                    {covered}/{total} placed{dead > 0 ? ` · ${dead} not covered` : ' · all covered'}
                   </div>
                 );
               })()}
@@ -1258,7 +1258,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                       : 'bg-rose-600/90 border-rose-300 text-white'
                   }`}
                 >
-                  {covered}/{total} devices{dead > 0 ? ` · ${dead} not covered` : ' · all covered'}
+                  {covered}/{total} placed{dead > 0 ? ` · ${dead} not covered` : ' · all covered'}
                 </div>
                 <button
                   onClick={event => {
