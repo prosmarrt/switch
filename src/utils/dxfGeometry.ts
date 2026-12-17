@@ -131,3 +131,49 @@ export function dxfSymbols(entities: any[], box: Box): VectorSymbol[] {
 export function insideAnyFrame(frames: Frame[], x: number, y: number): boolean {
   return frames.some(f => x > f.x0 && x < f.x1 && y > f.y0 && y < f.y1);
 }
+
+/**
+ * The drawing's walls: every long line in the file, as segments in the same top-down 0..1000 space
+ * the detections live in. `dxfGeometry().segments` is built for glyph work and splits lines into
+ * short strokes, so walls are read from the entities themselves here.
+ */
+export function wallSegmentsFromEntities(
+  entities: any[],
+  box: Box,
+  options: { minLengthFraction?: number; maxSegments?: number } = {}
+): { a: [number, number]; b: [number, number] }[] {
+  const spanX = Math.max(box.maxX - box.minX, 1);
+  const spanY = Math.max(box.maxY - box.minY, 1);
+  const minLength = (options.minLengthFraction ?? 0.05) * Math.hypot(1000, (spanY / spanX) * 1000);
+  const fx = (x: number) => ((x - box.minX) / spanX) * 1000;
+  const fy = (y: number) => ((box.maxY - y) / spanY) * 1000;
+
+  const walls: { a: [number, number]; b: [number, number]; len: number }[] = [];
+  const push = (p: Pt, q: Pt) => {
+    if (!Number.isFinite(p.x) || !Number.isFinite(q.x)) return;
+    if (Math.abs(p.x) > 1e6 || Math.abs(q.x) > 1e6) return;
+    const a: [number, number] = [fx(p.x), fy(p.y)];
+    const b: [number, number] = [fx(q.x), fy(q.y)];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len >= minLength) walls.push({ a, b, len });
+  };
+
+  for (const ent of entities) {
+    const type = String(ent?.type || '').toUpperCase();
+    if (type === 'LINE') {
+      const pts = vertexList(ent);
+      if (pts.length >= 2) push(pts[0], pts[1]);
+      else if (ent.start && ent.end) push(ent.start, ent.end);
+      continue;
+    }
+    if (type === 'LWPOLYLINE' || type === 'POLYLINE') {
+      const pts = vertexList(ent);
+      for (let i = 1; i < pts.length; i++) push(pts[i - 1], pts[i]);
+    }
+  }
+
+  return walls
+    .sort((a, b) => b.len - a.len)
+    .slice(0, options.maxSegments ?? 1200)
+    .map(wall => ({ a: wall.a, b: wall.b }));
+}

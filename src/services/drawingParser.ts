@@ -11,7 +11,7 @@ import {
   VectorSymbol,
   vectorSymbolsToDetections,
 } from '../utils/vectorPdf';
-import { dxfSymbols } from '../utils/dxfGeometry';
+import { dxfSymbols, wallSegmentsFromEntities } from '../utils/dxfGeometry';
 
 if (typeof window !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -34,6 +34,8 @@ export interface ParsedDrawingResult {
   notes?: string;
   /** Height / width of the coordinate space the detections were normalised into. */
   coordinateAspect?: number;
+  /** Walls read from the DXF's own linework, in the same 0..1000 space as the detections. */
+  wallSegments?: { a: [number, number]; b: [number, number] }[];
 }
 
 /**
@@ -354,6 +356,12 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
   // The switches themselves, read from the drawing's geometry with the same comb rule the PDF
   // linework uses: one comb is one switch, the ticks on it are its gangs.
   const dxfSwitchSymbols = dxfSymbols(entities, { minX, maxX, minY, maxY });
+
+  // Walls: the long lines of the drawing, normalised into the same 0..1000 space as the devices,
+  // so the placement advice can count how many a signal has to cross. Symbol ticks and text
+  // strokes are far shorter than 5% of the sheet, so the length filter drops them; the count is
+  // capped because every candidate position is tested against every wall.
+  const wallSegments = wallSegmentsFromEntities(entities, { minX, maxX, minY, maxY });
   const symbolDetections: Partial<DeviceDetection>[] = vectorSymbolsToDetections(dxfSwitchSymbols, {
     projectId: 'dxf',
     drawingId: 'dxf',
@@ -519,6 +527,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
     ],
     extractedDetections,
     layers,
+    wallSegments,
     coordinateAspect: spanY / spanX,
     notes:
       `Parsed DXF vector geometry offline (${entities.length} entities, ${layers.length} layers). ` +

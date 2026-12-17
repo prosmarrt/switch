@@ -165,6 +165,12 @@ export interface DrawingFile {
   coordinateAspect?: number;
   layers?: string[];
   activeLayers?: string[];
+  /**
+   * The drawing's walls, as long lines in the same 0..1000 space as the detections. A signal that
+   * crosses one loses power, so the placement advice counts the walls between a gateway and every
+   * switch. Empty when the file gives no linework (a scan or a photo).
+   */
+  wallSegments?: { a: [number, number]; b: [number, number] }[];
   uploadedAt: number;
   floorId?: string; // Assigned floor
   building?: DrawingBuildingInfo;

@@ -146,6 +146,76 @@ function distanceMeters(
 }
 
 /**
+ * Walls, read from the drawing's own linework: every long line on the sheet is a wall or a
+ * partition, and a signal that crosses one loses power before it arrives. Thickness is not in the
+ * file, so the loss is per wall of the chosen type, which is stated as an assumption.
+ */
+export interface WallSegment {
+  a: [number, number];
+  b: [number, number];
+}
+
+const WALL_LOSS_DB: Record<string, number> = {
+  concrete_brick: 7,
+  drywall_gypsum: 3,
+  open_plan: 4,
+};
+
+function sideOf(a: Point, b: Point, c: [number, number]): number {
+  return (b.x - a.x) * (c[1] - a.y) - (b.y - a.y) * (c[0] - a.x);
+}
+
+function segmentsCross(p1: Point, p2: Point, q1: [number, number], q2: [number, number]): boolean {
+  const q1p: Point = { x: q1[0], y: q1[1] };
+  const q2p: Point = { x: q2[0], y: q2[1] };
+  const d1 = sideOf(p1, p2, q1);
+  const d2 = sideOf(p1, p2, q2);
+  const d3 = sideOf(q1p, q2p, [p1.x, p1.y]);
+  const d4 = sideOf(q1p, q2p, [p2.x, p2.y]);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+}
+
+/**
+ * How many walls sit between two points, and what they cost in dB.
+ *
+ * A wall on a plan is two parallel lines (its two faces), so a straight path crosses it twice a few
+ * centimetres apart. Crossings closer together than WALL_FACE_MERGE along the path count as one.
+ */
+const WALL_FACE_MERGE = 0.35; // metres between the two faces of the same wall
+
+function wallsBetween(
+  from: Point,
+  to: Point,
+  walls: WallSegment[],
+  wallKey: string,
+  metresPerUnit: number = 0.025
+): { count: number; lossDb: number } {
+  const perWall = WALL_LOSS_DB[wallKey] ?? WALL_LOSS_DB.concrete_brick;
+  const hits: number[] = [];
+  for (const wall of walls) {
+    if (!segmentsCross(from, to, wall.a, wall.b)) continue;
+    const mx = (wall.a[0] + wall.b[0]) / 2;
+    const my = (wall.a[1] + wall.b[1]) / 2;
+    hits.push(Math.hypot((mx - from.x) * metresPerUnit, (my - from.y) * metresPerUnit));
+  }
+  hits.sort((a, b) => a - b);
+  let count = 0;
+  let last = -Infinity;
+  for (const hit of hits) {
+    if (hit - last > WALL_FACE_MERGE) {
+      count += 1;
+      last = hit;
+    }
+  }
+  return { count, lossDb: count * perWall };
+}
+
+/** Reach left after the walls on the way: range falls with 10^(-dB/20). */
+function reachAfterWalls(radius: number, lossDb: number): number {
+  return radius * Math.pow(10, -lossDb / 20);
+}
+
+/**
  * Mesh repeaters, as a graph: two mains-powered devices within repeat range of each other can
  * carry each other's traffic. Coverage is then connectivity to the coordinator, not "some router
  * is near me" — the earlier version claimed a single gateway covered everything because every
@@ -191,20 +261,26 @@ function coverageFrom(
   links: number[][],
   radius: number,
   metersPerUnit: number,
-  verticalScale: number
+  verticalScale: number,
+  walls: WallSegment[] = [],
+  wallKey: string = 'concrete_brick'
 ): CoverageResult {
   const covered: boolean[] = devices.map(() => false);
   const metres: number[] = devices.map(() => Infinity);
   const queue: number[] = [];
 
   devices.forEach((device, index) => {
-    let best = Infinity;
+    let nearest = Infinity;
+    let direct = false;
     for (const position of positions) {
       const dist = distanceMeters(position, device as Point, metersPerUnit, verticalScale);
-      if (dist < best) best = dist;
+      if (dist < nearest) nearest = dist;
+      const loss = walls.length > 0 ? wallsBetween(position, device as Point, walls, wallKey).lossDb : 0;
+      const allowed = walls.length > 0 ? reachAfterWalls(radius, loss) : radius;
+      if (dist <= allowed) direct = true;
     }
-    metres[index] = best;
-    if (best <= radius) {
+    metres[index] = nearest;
+    if (direct) {
       covered[index] = true;
       queue.push(index);
     }
@@ -255,6 +331,8 @@ export function buildPlacementRecommendation(
 ): PlacementRecommendation {
   const drawingName = (drawingId: string) =>
     drawings.find(drawing => drawing.id === drawingId)?.name;
+  const wallsFor = (drawingId: string): WallSegment[] =>
+    drawings.find(drawing => drawing.id === drawingId)?.wallSegments ?? [];
   const where = (position: { drawingId: string; pageNumber: number }) => {
     const name = drawingName(position.drawingId);
     return name ? `"${name}" page ${position.pageNumber}` : `page ${position.pageNumber}`;
@@ -285,7 +363,9 @@ export function buildPlacementRecommendation(
     usesMesh
       ? 'Mesh: a device can also reach the gateway through a chain of mains-powered switches, each hop within 90% of the reach. The check walks that chain, so a device counts only when a path to the gateway exists.'
       : 'Wi-Fi: switches do not repeat for each other, so only the distance to the access point counts.',
-    'Walls are not read from the plan. The wall type is one blanket factor, so treat the outer band of the radius as "one wall decides it".',
+    drawings.some(drawing => (drawing.wallSegments?.length ?? 0) > 0)
+      ? `Walls: read from the drawing's own lines, and each crossing costs ${WALL_LOSS_DB[wallKey] ?? 7} dB for ${WALL_LABELS[wallKey] || wallKey}, which shortens the reach to that device. Thickness is not in the file, so a wall is one loss, not one per centimetre.`
+      : 'Walls could not be read from this drawing (no linework), so the wall type is one blanket factor: treat the outer band of the radius as "one wall decides it".',
   ];
 
   if (placed.length === 0) {
@@ -326,7 +406,17 @@ export function buildPlacementRecommendation(
     );
     const verticalScale = verticalScaleFor(group.drawingId);
     const links = meshLinks(group.devices, radius, metersPerUnit, verticalScale, usesMesh);
-    const pageCoverage = coverageFrom(groupHubs, group.devices, links, radius, metersPerUnit, verticalScale);
+    const walls = wallsFor(group.drawingId);
+    const pageCoverage = coverageFrom(
+      groupHubs,
+      group.devices,
+      links,
+      radius,
+      metersPerUnit,
+      verticalScale,
+      walls,
+      wallKey
+    );
 
     group.devices.forEach((device, index) => {
       let nearestHub = Infinity;
@@ -384,34 +474,59 @@ export function buildPlacementRecommendation(
   groups.forEach(group => {
     const verticalScale = verticalScaleFor(group.drawingId);
     const links = meshLinks(group.devices, radius, metersPerUnit, verticalScale, usesMesh);
+    const walls = wallsFor(group.drawingId);
 
     const candidates = candidatePositions(group.devices, radius, metersPerUnit);
-    let best: { point: Point; coveredCount: number; worstMeters: number; averageMeters: number } | null = null;
+    let best: {
+      point: Point;
+      coveredCount: number;
+      worstMeters: number;
+      averageMeters: number;
+      totalLossDb: number;
+    } | null = null;
 
     for (const point of candidates) {
-      const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale);
+      const result = coverageFrom([point], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
       let worstMeters = 0;
       let sumMeters = 0;
+      let totalLossDb = 0;
       group.devices.forEach((device, index) => {
         const effective = result.metres[index];
         sumMeters += Number.isFinite(effective) ? effective : radius * 2;
         if (result.covered[index] && effective > worstMeters) worstMeters = effective;
+        if (walls.length > 0) totalLossDb += wallsBetween(point, device as Point, walls, wallKey).lossDb;
       });
       const averageMeters = sumMeters / Math.max(1, group.devices.length);
 
       // Best means: covers the most devices; among equals, the point whose furthest covered device
       // is nearest (the most margin before one wall decides it); then the nearest on average.
+      // Order of preference: cover the most devices; then keep the most margin to the furthest
+      // one; then cross the fewest walls in total (a coordinator in the middle of the flat crosses
+      // fewer than one tucked in a corner); then be nearest on average.
+      const sameCoverage = best !== null && result.coveredCount === best.coveredCount;
       const better =
         !best ||
         result.coveredCount > best.coveredCount ||
-        (result.coveredCount === best.coveredCount && worstMeters < best.worstMeters - 0.01) ||
-        (result.coveredCount === best.coveredCount &&
+        (sameCoverage && worstMeters < best.worstMeters - 0.01) ||
+        (sameCoverage &&
           Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
+          totalLossDb < best.totalLossDb) ||
+        (sameCoverage &&
+          Math.abs(worstMeters - best.worstMeters) <= 0.01 &&
+          totalLossDb === best.totalLossDb &&
           averageMeters < best.averageMeters);
-      if (better) best = { point, coveredCount: result.coveredCount, worstMeters, averageMeters };
+      if (better) best = { point, coveredCount: result.coveredCount, worstMeters, averageMeters, totalLossDb };
     }
 
     if (!best) return;
+
+    const wallsCrossed =
+      walls.length > 0
+        ? group.devices.reduce(
+            (sum, device) => sum + wallsBetween(best!.point, device as Point, walls, wallKey).count,
+            0
+          )
+        : 0;
 
     const position: PlacementPosition = {
       drawingId: group.drawingId,
@@ -425,55 +540,56 @@ export function buildPlacementRecommendation(
       marginMeters: Math.round((radius - best.worstMeters) * 10) / 10,
       reason:
         `${best.coveredCount} of ${group.devices.length} device(s) fall inside the ${radius.toFixed(1)} m in-wall reach. ` +
-        `The furthest one it still covers is ${best.worstMeters.toFixed(1)} m away, so ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin is left before a wall decides it.`,
+        `The furthest one it still covers is ${best.worstMeters.toFixed(1)} m away, so ${Math.max(0, radius - best.worstMeters).toFixed(1)} m of margin is left.` +
+        (walls.length > 0
+          ? ` The signals to them cross ${wallsCrossed} wall line(s) in total, ${WALL_LOSS_DB[wallKey] ?? 7} dB each.`
+          : ' Walls could not be read from this drawing, so the wall type is applied as one blanket factor.'),
     };
 
     pageResults.push(position);
 
-    // More devices than one hub can carry: add a second position for the leftovers.
-    const remaining = group.devices.length - best.coveredCount;
-    if (remaining > 0 && group.devices.length > devicesPerHub) {
-      const covered = coverageFrom(
-        [best.point],
-        group.devices,
-        links,
-        radius,
-        metersPerUnit,
-        verticalScale
-      );
-      const leftovers = group.devices.filter((_, index) => !covered.covered[index]);
-      if (leftovers.length > 0) {
-        const secondCandidates = candidatePositions(leftovers, radius, metersPerUnit);
-        let second: { point: Point; coveredCount: number } | null = null;
-        for (const point of secondCandidates) {
-          if (distanceMeters(point, best.point, metersPerUnit, verticalScale) < radius * 0.8) continue;
-          const result = coverageFrom(
-            [point],
-            leftovers,
-            links,
-            radius,
-            metersPerUnit,
-            verticalScale
-          );
-          if (!second || result.coveredCount > second.coveredCount) {
-            second = { point, coveredCount: result.coveredCount };
-          }
+    // Devices the first position cannot reach (or more devices than one hub can carry): keep
+    // adding positions for the leftovers, up to four points per page, so the advice is the set of
+    // points the project actually needs rather than one point plus "add another one somewhere".
+    const pointsForPage = () => [
+      best!.point,
+      ...extraPositions
+        .filter(position => position.drawingId === group.drawingId && position.pageNumber === group.pageNumber)
+        .map(position => ({ x: position.x, y: position.y })),
+    ];
+    let covered = coverageFrom([best.point], group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
+    let leftovers = group.devices.filter((_, index) => !covered.covered[index]);
+
+    while (leftovers.length > 0 && pointsForPage().length < 4) {
+      const takenPoints = pointsForPage();
+      const secondCandidates = candidatePositions(leftovers, radius, metersPerUnit);
+      let second: { point: Point; coveredCount: number } | null = null;
+      for (const point of secondCandidates) {
+        if (takenPoints.some(taken => distanceMeters(point, taken as Point, metersPerUnit, verticalScale) < radius * 0.6)) {
+          continue;
         }
-        if (second) {
-          extraPositions.push({
-            drawingId: group.drawingId,
-            drawingName: drawingName(group.drawingId),
-            pageNumber: group.pageNumber,
-            x: second.point.x,
-            y: second.point.y,
-            devicesCovered: second.coveredCount,
-            totalDevices: group.devices.length,
-            reason:
-              `Second point: it covers ${second.coveredCount} device(s) that the first one leaves outside its ` +
-              `${radius.toFixed(1)} m in-wall reach.`,
-          });
+        const result = coverageFrom([point], leftovers, links, radius, metersPerUnit, verticalScale, walls, wallKey);
+        if (!second || result.coveredCount > second.coveredCount) {
+          second = { point, coveredCount: result.coveredCount };
         }
       }
+      if (!second || second.coveredCount === 0) break;
+
+      extraPositions.push({
+        drawingId: group.drawingId,
+        drawingName: drawingName(group.drawingId),
+        pageNumber: group.pageNumber,
+        x: second.point.x,
+        y: second.point.y,
+        devicesCovered: second.coveredCount,
+        totalDevices: group.devices.length,
+        reason:
+          `Extra point: it covers ${second.coveredCount} device(s) that the first one leaves outside its ` +
+          `${radius.toFixed(1)} m in-wall reach.`,
+      });
+
+      covered = coverageFrom(pointsForPage(), group.devices, links, radius, metersPerUnit, verticalScale, walls, wallKey);
+      leftovers = group.devices.filter((_, index) => !covered.covered[index]);
     }
   });
 
