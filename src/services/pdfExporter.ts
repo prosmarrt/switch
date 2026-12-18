@@ -236,47 +236,108 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
         }`
       : `${infraUnits} recommended`;
 
+  // Only the gang sizes and device types the plan actually counts are listed. Making a client read
+  // four switch rows to find the one with a quantity is what made the summary read like a catalogue.
+  const gangRows = [
+    { gang: 1, units: summary.lighting.oneGang.units, gangs: summary.lighting.oneGang.gangs },
+    { gang: 2, units: summary.lighting.twoGang.units, gangs: summary.lighting.twoGang.gangs },
+    { gang: 3, units: summary.lighting.threeGang.units, gangs: summary.lighting.threeGang.gangs },
+    { gang: 4, units: summary.lighting.fourGang.units, gangs: summary.lighting.fourGang.gangs },
+  ];
+  const lightPointCount = summary.lightPoints.socketUnits + summary.lightPoints.floorSocketUnits;
+
+  const summaryBody: string[][] = gangRows
+    .filter(row => row.units > 0)
+    .map(row => [
+      `${row.gang}-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`,
+      `${row.units} units`,
+      `${row.gangs} gangs (${row.gang}\u00d7${row.gang})`,
+      reviewLabel(d => d.category === 'light_switch' && d.gangCount === row.gang),
+    ]);
+
+  if (summaryBody.length === 0) {
+    summaryBody.push([
+      `Lighting Switches (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`,
+      '0 units',
+      'Nothing counted yet',
+      '\u2014',
+    ]);
+  }
+
+  summaryBody.push([
+    'TOTAL LIGHTING SWITCHES',
+    `${summary.lighting.totalUnits} switches`,
+    `${summary.lighting.totalGangs} lighting gangs`,
+    summary.totals.totalUnreviewed + summary.totals.totalFlagged > 0
+      ? `${summary.totals.totalUnreviewed + summary.totals.totalFlagged} device(s) still to review`
+      : 'All devices reviewed',
+  ]);
+
+  if (summary.dimmers.totalUnits > 0) {
+    summaryBody.push([
+      'Dimmer Switches',
+      `${summary.dimmers.totalUnits} units`,
+      `${summary.dimmers.doubleUnits} of them double`,
+      reviewLabel(d => d.category === 'dimmer' || d.category === 'double_dimmer'),
+    ]);
+  }
+
+  if (lightPointCount > 0) {
+    summaryBody.push([
+      'Light Sockets (load points, not devices)',
+      `${lightPointCount} points`,
+      `${summary.lightPoints.socketUnits} socket, ${summary.lightPoints.floorSocketUnits} floor socket`,
+      'Load only',
+    ]);
+  }
+
+  if (summary.shutters.totalUnits > 0) {
+    summaryBody.push([
+      'Motorized Shutter Switches',
+      `${summary.shutters.totalUnits} units`,
+      `${summary.shutters.totalUnits} shutter channels`,
+      reviewLabel(d => d.category === 'shutter_switch'),
+    ]);
+  }
+
+  if (summary.acControls.totalUnits > 0) {
+    summaryBody.push([
+      'AC Control Units',
+      `${summary.acControls.totalUnits} units`,
+      `${summary.acControls.totalUnits} controlled AC units`,
+      reviewLabel(d => d.category === 'ac_control'),
+    ]);
+  }
+
+  if (summary.repeaters.totalUnits > 0) {
+    summaryBody.push([
+      'Range Extenders / Repeaters',
+      `${summary.repeaters.totalUnits} units`,
+      'Mesh only, no load switched',
+      reviewLabel(d => d.category === 'repeater'),
+    ]);
+  }
+
+  summaryBody.push([
+    `${SMART_PROTOCOLS[activeProtocol].shortName} Gateways / Infra`,
+    infraUnitsLabel,
+    `${summary.totals.totalPhysicalDevices} smart nodes`,
+    gatewaysFoundOnPlan > 0 ? 'Found on plan' : 'Network Sizing',
+  ]);
+
+  if (summary.unclassified.totalUnits > 0) {
+    summaryBody.push([
+      'Unclassified / In Review',
+      `${summary.unclassified.totalUnits} units`,
+      'Pending classification',
+      'Action Required',
+    ]);
+  }
+
   autoTable(doc, {
     startY: yPos,
     head: [['Device Category', 'Consolidated Physical Units', 'Total Gangs / Channels', 'Verification Status']],
-    body: [
-      [`1-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.oneGang.units} units`, `${summary.lighting.oneGang.gangs} gangs (1×1)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 1)],
-      [`2-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.twoGang.units} units`, `${summary.lighting.twoGang.gangs} gangs (2×2)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 2)],
-      [`3-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.threeGang.units} units`, `${summary.lighting.threeGang.gangs} gangs (3×3)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 3)],
-      [`4-Gang Switch (${SWITCH_HARDWARE_TYPES[activeHardware].shortName})`, `${summary.lighting.fourGang.units} units`, `${summary.lighting.fourGang.gangs} gangs (4×4)`, reviewLabel(d => d.category === 'light_switch' && d.gangCount === 4)],
-      [
-        'TOTAL LIGHTING SWITCHES',
-        `${summary.lighting.totalUnits} switches`,
-        `${summary.lighting.totalGangs} lighting gangs`,
-        summary.totals.totalUnreviewed + summary.totals.totalFlagged > 0
-          ? `${summary.totals.totalUnreviewed + summary.totals.totalFlagged} device(s) still to review`
-          : 'All devices reviewed',
-      ],
-      [
-        'Dimmer Switches',
-        `${summary.dimmers.totalUnits} units`,
-        `${summary.dimmers.doubleUnits} of them double`,
-        reviewLabel(d => d.category === 'dimmer' || d.category === 'double_dimmer'),
-      ],
-      [
-        'Light Sockets (load points, not devices)',
-        `${summary.lightPoints.socketUnits + summary.lightPoints.floorSocketUnits} points`,
-        `${summary.lightPoints.socketUnits} socket, ${summary.lightPoints.floorSocketUnits} floor socket`,
-        'Load only',
-      ],
-      ['Motorized Shutter Switches', `${summary.shutters.totalUnits} units`, `${summary.shutters.totalUnits} shutter channels`, reviewLabel(d => d.category === 'shutter_switch')],
-      ['AC Control Units', `${summary.acControls.totalUnits} units`, `${summary.acControls.totalUnits} controlled AC units`, reviewLabel(d => d.category === 'ac_control')],
-      ...(summary.repeaters.totalUnits > 0
-        ? [[
-            'Range Extenders / Repeaters',
-            `${summary.repeaters.totalUnits} units`,
-            'Mesh only, no load switched',
-            reviewLabel(d => d.category === 'repeater'),
-          ]]
-        : []),
-      [`${SMART_PROTOCOLS[activeProtocol].shortName} Gateways / Infra`, infraUnitsLabel, `${summary.totals.totalPhysicalDevices} smart nodes`, gatewaysFoundOnPlan > 0 ? 'Found on plan' : 'Network Sizing'],
-      ['Unclassified / In Review', `${summary.unclassified.totalUnits} units`, 'Pending classification', summary.unclassified.totalUnits > 0 ? 'Action Required' : 'Cleared'],
-    ],
+    body: summaryBody,
     theme: 'grid',
     headStyles: {
       fillColor: [15, 23, 42],
@@ -389,46 +450,58 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   const skuSht = getProductSkuDetails(activeProtocol, activeHardware, 'shutter_switch', 1);
   const skuAc = getProductSkuDetails(activeProtocol, activeHardware, 'ac_control', 1);
 
-  const bomRows: (string | number)[][] = [
-    [sku1G.sku, sku1G.title, sku1G.techStandard, `${summary.lighting.oneGang.units}`, sku1G.unit],
-    [sku2G.sku, sku2G.title, sku2G.techStandard, `${summary.lighting.twoGang.units}`, sku2G.unit],
-    [sku3G.sku, sku3G.title, sku3G.techStandard, `${summary.lighting.threeGang.units}`, sku3G.unit],
-    [sku4G.sku, sku4G.title, sku4G.techStandard, `${summary.lighting.fourGang.units}`, sku4G.unit],
-    [
-      getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1).sku,
-      getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1).title,
-      getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1).techStandard,
-      `${summary.dimmers.totalUnits}`,
-      'PCS',
-    ],
-    [skuSht.sku, skuSht.title, skuSht.techStandard, `${summary.shutters.totalUnits}`, skuSht.unit],
-    [skuAc.sku, skuAc.title, skuAc.techStandard, `${summary.acControls.totalUnits}`, skuAc.unit],
-  ];
+  // A line is quoted only when the plan counts something on it. Printing a 1-gang row, a dimmer row
+  // and a shutter row at zero is what packed the page with products the client will not install.
+  const skuDimmer = getProductSkuDetails(activeProtocol, activeHardware, 'dimmer', 1);
+  const bomLine = (sku: ReturnType<typeof getProductSkuDetails>, qty: number) => ({
+    cells: [sku.sku, sku.title, sku.techStandard, `${qty}`, sku.unit] as (string | number)[],
+    qty,
+  });
 
-  // A wired gateway and a wireless one are two different parts, so they get two lines. Units the
-  // coverage maths adds on top of what he placed follow the uplink he chose; a gateway read from
-  // the drawing is the wired Ethernet symbol.
+  // The counted switches and modules: the products the client actually installs, so they print bold.
+  const bomDeviceLines = [
+    bomLine(sku1G, summary.lighting.oneGang.units),
+    bomLine(sku2G, summary.lighting.twoGang.units),
+    bomLine(sku3G, summary.lighting.threeGang.units),
+    bomLine(sku4G, summary.lighting.fourGang.units),
+    bomLine(skuDimmer, summary.dimmers.totalUnits),
+    bomLine(skuSht, summary.shutters.totalUnits),
+    bomLine(skuAc, summary.acControls.totalUnits),
+  ].filter(line => line.qty > 0);
+
+  // Infrastructure: a repeater is a product of its own, and a wired gateway and a wireless one are
+  // two different parts. Units the coverage maths adds on top of what he placed follow the uplink he
+  // chose; a gateway read from the drawing is the wired Ethernet symbol.
   const infraTotal = Math.max(infraUnits, gatewaysFoundOnPlan);
   const wirelessUnits = Math.min(plan.totals.coordinatorsWireless, infraTotal);
   const wiredUnits = Math.max(0, infraTotal - wirelessUnits);
+  const bomInfraLines: ReturnType<typeof bomLine>[] = [];
+  if (summary.repeaters.totalUnits > 0) {
+    bomInfraLines.push(
+      bomLine(getProductSkuDetails(activeProtocol, activeHardware, 'repeater', 1), summary.repeaters.totalUnits)
+    );
+  }
   for (const line of [
     { connection: 'wired' as const, qty: wiredUnits },
     { connection: 'wireless' as const, qty: wirelessUnits },
   ]) {
     if (line.qty <= 0) continue;
-    const sku = getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 1, line.connection);
-    bomRows.push([sku.sku, sku.title, sku.techStandard, `${line.qty}`, sku.unit]);
+    bomInfraLines.push(
+      bomLine(getProductSkuDetails(activeProtocol, activeHardware, 'gateway', 1, line.connection), line.qty)
+    );
   }
 
-  // A repeater is a product of its own, so it gets its own line and its own code.
-  if (summary.repeaters.totalUnits > 0) {
-    const skuRepeater = getProductSkuDetails(activeProtocol, activeHardware, 'repeater', 1);
-    bomRows.splice(7, 0, [
-      skuRepeater.sku,
-      skuRepeater.title,
-      skuRepeater.techStandard,
-      `${summary.repeaters.totalUnits}`,
-      skuRepeater.unit,
+  const bomRows = [...bomDeviceLines, ...bomInfraLines].map(line => line.cells);
+  const boldBomRows = new Set(bomDeviceLines.map((_, index) => index));
+
+  // Nothing counted yet: one honest line beats a table with a header and no rows under it.
+  if (bomRows.length === 0) {
+    bomRows.push([
+      '\u2014',
+      'Nothing counted on this plan yet, so there is nothing to quote',
+      '\u2014',
+      '0',
+      '\u2014',
     ]);
   }
 
@@ -446,10 +519,22 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     doc.setTextColor(15, 23, 42);
   }
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text('Only what this plan counts is quoted. Lines for products with a zero quantity are left out.', margin, yPos);
+  yPos += 4.5;
+
   autoTable(doc, {
     startY: yPos,
     head: [['Item Code', 'Description', 'Tech Standard', 'Consolidated Qty', 'Unit']],
     body: bomRows,
+    didParseCell: data => {
+      // The counted switch and module lines carry the weight; the infrastructure lines stay light.
+      if (data.section === 'body' && boldBomRows.has(data.row.index)) {
+        data.cell.styles.fontStyle = 'bold';
+      }
+    },
     theme: 'grid',
     headStyles: {
       fillColor: [30, 41, 59],
@@ -737,9 +822,23 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     margin: { left: margin, right: margin },
   });
 
+  // Everything below the last table is drawn by hand, so it needs its own page-space check. Without
+  // one the gateway positions and the plan notes land on top of the table's final rows whenever the
+  // table happens to end low on the page.
   const positionsToPrint = [...plan.hubPositions, ...plan.accessPoints];
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
+  const planNotes = doc.splitTextToSize(plan.notes.join(' '), pageWidth - margin * 2);
+  const tailHeight =
+    (positionsToPrint.length > 0 ? 18 + positionsToPrint.length * 3.6 : 0) + planNotes.length * 3.2 + 4;
+
+  yPos = (doc as any).lastAutoTable.finalY + 6;
+  if (yPos + tailHeight > pageHeight - 12) {
+    doc.addPage();
+    yPos = 18;
+  }
+
   if (positionsToPrint.length > 0) {
-    yPos = (doc as any).lastAutoTable.finalY + 6;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
     doc.setTextColor(15, 23, 42);
@@ -754,7 +853,7 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     doc.setTextColor(71, 85, 105);
     for (const position of positionsToPrint) {
       doc.text(
-        `${position.label}: x ${position.x}, y ${position.y} page units — reach ${position.radiusMeters} m ` +
+        `${position.label}: x ${position.x}, y ${position.y} page units \u2014 reach ${position.radiusMeters} m ` +
           `(${position.wallType} x ${position.wallFactor}), expected coverage ${position.coveragePercent}%`,
         margin,
         yPos
@@ -767,14 +866,12 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
       margin,
       yPos
     );
-    yPos += 4;
+    yPos += 5;
   }
 
-  yPos = Math.max(yPos, (doc as any).lastAutoTable.finalY) + 6;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.5);
   doc.setTextColor(100, 116, 139);
-  const planNotes = doc.splitTextToSize(plan.notes.join(' '), pageWidth - margin * 2);
   doc.text(planNotes, margin, yPos);
 
   // Appendix / Annotated Drawings for ALL Floors
