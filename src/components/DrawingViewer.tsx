@@ -567,8 +567,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     <div className="relative flex flex-col flex-1 h-full overflow-hidden bg-slate-950 select-none">
       {/* Top 2-Line Floating Control Bar */}
       <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5 p-2 bg-slate-900/95 backdrop-blur border border-slate-700/80 rounded-2xl shadow-2xl max-w-[calc(100vw-32px)]">
-        {/* LINE 1: Floors, Drawings & Primary Actions */}
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* LINE 1: Floors, Drawings & Primary Actions. On a phone this bar scrolls sideways
+            instead of wrapping into a block that covers half the plan. */}
+        <div className="flex items-center gap-2 flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible">
           {/* ProSmart Logo Badge */}
           <div className="flex items-center gap-1.5 pr-2 border-r border-slate-800 shrink-0">
             <ProSmartLogo size="xs" />
@@ -691,7 +692,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         </div>
 
         {/* LINE 2: Inspection & Canvas Tools */}
-        <div className="flex items-center gap-2 pt-1.5 border-t border-slate-800/90 flex-wrap">
+        <div className="flex items-center gap-2 pt-1.5 border-t border-slate-800/90 flex-nowrap overflow-x-auto sm:flex-wrap sm:overflow-visible">
           {/* Zoom & Fit Cluster */}
           <div className="flex items-center gap-0.5 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800">
             <button

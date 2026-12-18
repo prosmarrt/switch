@@ -120,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* =========================================================================
           ROW 1: BRAND LOGO + PROJECT MANAGER + LOCAL BACKUP + CONTROL ACTIONS
           ========================================================================= */}
-      <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-slate-800/80">
+      <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-slate-800/80 overflow-x-auto">
         {/* Left: Brand Identity & Active Project Info */}
         <div className="flex items-center gap-3 shrink-0">
           <ProSmartLogo size="sm" />
