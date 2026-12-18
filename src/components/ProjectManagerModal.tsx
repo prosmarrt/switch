@@ -12,6 +12,7 @@ import {
   X,
   FileCode,
   Layers,
+  Pencil,
   Zap,
   Sparkles
 } from 'lucide-react';
@@ -32,6 +33,7 @@ interface ProjectManagerModalProps {
   onNewProject: () => void;
   onDeleteProject: (projectId: string) => Promise<void>;
   onImportProjects: (imported: Project[]) => Promise<void>;
+  onEditProject?: (project: Project) => void;
 }
 
 export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
@@ -43,6 +45,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
   onNewProject,
   onDeleteProject,
   onImportProjects,
+  onEditProject,
 }) => {
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -305,6 +308,20 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
                     <span className="text-xs text-emerald-400 font-medium px-2 py-1 bg-emerald-950/40 rounded border border-emerald-800/50">
                       Opened
                     </span>
+                  )}
+
+                  {/* Edit project / client data */}
+                  {onEditProject && (
+                    <button
+                      onClick={() => {
+                        onEditProject(proj);
+                        onClose();
+                      }}
+                      className="p-2 text-slate-400 hover:text-sky-300 hover:bg-slate-800 rounded-lg transition-colors"
+                      title={`Edit "${proj.name}" - name, client, site, notes`}
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
                   )}
 
                   {/* Export Backup for Single Project */}

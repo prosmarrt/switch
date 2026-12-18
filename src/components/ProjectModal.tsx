@@ -1,24 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Project, SmartProtocol, SwitchHardwareType } from '../types';
+
+export interface ProjectData {
+  name: string;
+  clientName: string;
+  location: string;
+  date: string;
+  notes: string;
+  defaultProtocol?: SmartProtocol;
+  defaultSwitchHardwareType?: SwitchHardwareType;
+}
 
 interface ProjectModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreateProject: (projectData: {
-    name: string;
-    clientName: string;
-    location: string;
-    date: string;
-    notes: string;
-    defaultProtocol?: SmartProtocol;
-    defaultSwitchHardwareType?: SwitchHardwareType;
-  }) => void;
+  onCreateProject: (projectData: ProjectData) => void;
+  /** When this is set the dialog edits that project instead of creating a new one. */
+  editingProject?: Project | null;
+  onUpdateProject?: (projectId: string, projectData: ProjectData) => void;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   isOpen,
   onClose,
   onCreateProject,
+  editingProject = null,
+  onUpdateProject,
 }) => {
   const [name, setName] = useState('');
   const [clientName, setClientName] = useState('');
@@ -28,13 +35,27 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [defaultProtocol, setDefaultProtocol] = useState<SmartProtocol>('zigbee');
   const [defaultSwitchHardwareType, setDefaultSwitchHardwareType] = useState<SwitchHardwareType>('touch_push');
 
+  const isEditing = Boolean(editingProject);
+
+  // Fill the form from the project being edited; a fresh "New Project" opens empty.
+  useEffect(() => {
+    if (!isOpen) return;
+    setName(editingProject?.name ?? '');
+    setClientName(editingProject?.clientName ?? '');
+    setLocation(editingProject?.location ?? '');
+    setDate(editingProject?.date || new Date().toISOString().split('T')[0]);
+    setNotes(editingProject?.notes ?? '');
+    setDefaultProtocol(editingProject?.defaultProtocol ?? 'zigbee');
+    setDefaultSwitchHardwareType(editingProject?.defaultSwitchHardwareType ?? 'touch_push');
+  }, [isOpen, editingProject]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
 
-    onCreateProject({
+    const payload: ProjectData = {
       name: name.trim(),
       clientName: clientName.trim(),
       location: location.trim(),
@@ -42,8 +63,15 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       notes: notes.trim(),
       defaultProtocol,
       defaultSwitchHardwareType,
-    });
+    };
 
+    if (editingProject && onUpdateProject) {
+      onUpdateProject(editingProject.id, payload);
+      onClose();
+      return;
+    }
+
+    onCreateProject(payload);
     setName('');
     setClientName('');
     setLocation('');
@@ -58,8 +86,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       <div className="w-full max-w-lg p-6 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-800">
           <div>
-            <h2 className="text-base font-bold text-white">Create New Smart Home Project</h2>
-            <p className="text-[11px] text-slate-400">Configure building metadata, wireless standard & switch hardware type</p>
+            <h2 className="text-base font-bold text-white">
+              {isEditing ? 'Edit Project Data' : 'Create New Smart Home Project'}
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              {isEditing
+                ? 'Change the project name, client, site and notes. Everything else on the project stays as it is.'
+                : 'Configure building metadata, wireless standard & switch hardware type'}
+            </p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white text-sm">
             ✕
@@ -199,7 +233,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               type="submit"
               className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg shadow-sm transition-all"
             >
-              Create Project
+              {isEditing ? 'Save changes' : 'Create Project'}
             </button>
           </div>
         </form>

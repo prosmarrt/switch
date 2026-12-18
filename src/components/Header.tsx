@@ -18,6 +18,7 @@ import {
   Upload,
   HardDrive,
   FileText,
+  Pencil,
   ChevronDown,
   Settings,
   Wifi,
@@ -52,6 +53,7 @@ interface HeaderProps {
   onPrint: () => void;
   onDeleteProject?: (projectId: string) => Promise<void>;
   onOpenProjectManager?: () => void;
+  onEditProject?: (projectId: string) => void;
   onExportBackup?: () => void;
   onImportBackup?: (file: File) => void;
 }
@@ -74,6 +76,7 @@ export const Header: React.FC<HeaderProps> = ({
   onPrint,
   onDeleteProject,
   onOpenProjectManager,
+  onEditProject,
   onExportBackup,
   onImportBackup,
 }) => {
@@ -289,6 +292,17 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
             )}
           </div>
+
+          {/* Edit the current project's name, client, site and notes */}
+          {onEditProject && (
+            <button
+              onClick={() => onEditProject(currentProject.id)}
+              className="p-1.5 text-slate-400 hover:text-sky-300 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg transition-colors shrink-0"
+              title="Edit project data: name, client, site, notes"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           {/* Local Backup Dropdown */}
           <div className="relative">

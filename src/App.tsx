@@ -12,7 +12,7 @@ import { DeviceReviewTable } from './components/DeviceReviewTable';
 import { QuantitySummaryDashboard } from './components/QuantitySummaryDashboard';
 import { ZigbeePlannerPanel } from './components/ZigbeePlannerPanel';
 import { FileUploadZone } from './components/FileUploadZone';
-import { ProjectModal } from './components/ProjectModal';
+import { ProjectModal, type ProjectData } from './components/ProjectModal';
 import { ClearDataModal } from './components/ClearDataModal';
 import { SwitchCounterModal } from './components/SwitchCounterModal';
 import { SwitchCounterView } from './components/SwitchCounterView';
@@ -90,6 +90,7 @@ export default function App() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'failed'>('saved');
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
+  const [projectBeingEdited, setProjectBeingEdited] = useState<Project | null>(null);
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
   const [isSwitchCounterModalOpen, setIsSwitchCounterModalOpen] = useState(false);
   const [isAddFloorModalOpen, setIsAddFloorModalOpen] = useState(false);
@@ -186,6 +187,14 @@ export default function App() {
   };
 
   const handleNewProject = () => {
+    setProjectBeingEdited(null);
+    setIsProjectModalOpen(true);
+  };
+
+  // Edit an existing project's own data. Nothing is recreated and no id changes, so the drawings,
+  // the detections and the active project all stay exactly as they are.
+  const handleEditProject = (project: Project) => {
+    setProjectBeingEdited(project);
     setIsProjectModalOpen(true);
   };
 
@@ -249,6 +258,27 @@ export default function App() {
     setActiveDrawingId('');
     await setActiveProjectId(newProj.id);
     setActiveTab('files'); // Switch to files tab to upload drawing
+  };
+
+  const handleUpdateProject = (projectId: string, data: ProjectData) => {
+    const target = projects.find(p => p.id === projectId);
+    if (!target) return;
+
+    const updated: Project = {
+      ...target,
+      name: data.name,
+      clientName: data.clientName,
+      location: data.location,
+      date: data.date,
+      notes: data.notes,
+      defaultProtocol: data.defaultProtocol ?? target.defaultProtocol,
+      defaultSwitchHardwareType: data.defaultSwitchHardwareType ?? target.defaultSwitchHardwareType,
+      updatedAt: Date.now(),
+    };
+
+    setProjects(prev => prev.map(p => (p.id === projectId ? updated : p)));
+    // Same debounced auto-save every other edit goes through.
+    triggerAutoSave(updated);
   };
 
   // Protocol & Hardware updates
@@ -778,6 +808,10 @@ export default function App() {
         onPrint={handlePrint}
         onDeleteProject={handleDeleteProject}
         onOpenProjectManager={() => setIsProjectManagerOpen(true)}
+        onEditProject={projectId => {
+          const target = projects.find(p => p.id === projectId);
+          if (target) handleEditProject(target);
+        }}
         onExportBackup={handleExportBackup}
         onImportBackup={handleImportBackupFile}
       />
@@ -916,8 +950,13 @@ export default function App() {
       {/* Project Modal */}
       <ProjectModal
         isOpen={isProjectModalOpen}
-        onClose={() => setIsProjectModalOpen(false)}
+        onClose={() => {
+          setIsProjectModalOpen(false);
+          setProjectBeingEdited(null);
+        }}
         onCreateProject={handleCreateProject}
+        editingProject={projectBeingEdited}
+        onUpdateProject={handleUpdateProject}
       />
 
       {/* Clear Data Modal */}
@@ -967,6 +1006,7 @@ export default function App() {
         onNewProject={handleNewProject}
         onDeleteProject={handleDeleteProject}
         onImportProjects={handleImportProjects}
+        onEditProject={handleEditProject}
       />
 
       {/* Smart Home Protocol & Switch Hardware Selector Modal */}
