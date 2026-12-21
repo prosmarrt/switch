@@ -526,7 +526,7 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg,.webp"
+          accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp,image/vnd.dxf,application/dxf,application/x-dxf,application/acad,application/octet-stream"
           className="hidden"
           onChange={e => handleFiles(e.target.files)}
         />
@@ -543,6 +543,11 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
           <strong className="text-slate-300">DXF</strong> (AutoCAD),{' '}
           <strong className="text-slate-300">DWG</strong>, and{' '}
           <strong className="text-slate-300">PNG / JPG</strong> drawing images.
+        </span>
+        <span className="text-[11px] text-slate-500 max-w-md mt-1">
+          A DXF is read offline from its own blocks, so a switch keeps its gang and its one-way /
+          two-way type. On a phone the file picker can hide a .dxf: if it does, tap “Browse” or
+          “All files”.
         </span>
 
         {isProcessing && (

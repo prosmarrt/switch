@@ -226,7 +226,7 @@ export const FloorsView: React.FC<FloorsViewProps> = ({
                       Upload Plan
                       <input
                         type="file"
-                        accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg,.webp"
+                        accept=".pdf,.dxf,.dwg,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp,image/vnd.dxf,application/dxf,application/x-dxf,application/acad,application/octet-stream"
                         className="hidden"
                         onChange={e => {
                           if (e.target.files && e.target.files[0]) {
