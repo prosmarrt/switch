@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { usePaperDrawing } from '../utils/paperDrawing';
 import { 
   Zap, 
   Sparkles, 
@@ -101,6 +102,10 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   const activeHardware: SwitchHardwareType = project.defaultSwitchHardwareType || 'touch_push';
 
   const activeDrawing = project.drawings.find(d => d.id === activeDrawingId) || project.drawings[0];
+
+  // The plan reads as ink on paper in this view too: a dark sheet is flipped for display only.
+
+  const paperDataUrl = usePaperDrawing(activeDrawing?.dataUrl);
   const activePage = activeDrawing?.activePage || 1;
 
   // Filter detections for the active drawing
@@ -1094,11 +1099,11 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
             </div>
           </div>
 
-          <div className="relative w-full max-h-[500px] overflow-auto flex items-center justify-center p-4 bg-slate-950">
+          <div className="relative w-full max-h-[500px] overflow-auto flex items-center justify-center p-4 bg-white">
             {activeDrawing?.dataUrl ? (
               <div className="relative inline-block border border-slate-800 rounded shadow-md max-w-full">
                 <img
-                  src={activeDrawing.dataUrl}
+                  src={paperDataUrl || activeDrawing.dataUrl}
                   alt={activeDrawing.name}
                   className="max-w-full h-auto block select-none pointer-events-none"
                   style={{ maxHeight: '460px' }}

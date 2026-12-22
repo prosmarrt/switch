@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect } from 'react';
+import { usePaperDrawing } from '../utils/paperDrawing';
 import { 
   ZoomIn, 
   ZoomOut, 
@@ -17,6 +18,7 @@ import {
   Crosshair, 
   Upload, 
   Flame, 
+  Radar,
   Layers, 
   Activity, 
   Sliders, 
@@ -128,6 +130,57 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   );
 
   const zigbeeStatus = calculateZigbeeMeshStatus(placedDetections, project.zigbeeConfig, project.drawings);
+  // A sheet is stored as 0..1000 across its width and 0..1000 down its height, and the overlay
+  // stretches 1000x1000 onto the sheet, so the same number of units is a different number of pixels
+  // up and down. A reach of R metres is R/metersPerUnit units sideways but (R/metersPerUnit) x
+  // (width/height) units vertically. Drawn as a plain circle it came out as a wide ellipse that
+  // overstated the reach sideways, which is what covered his plan in shapes that did not match the
+  // drawing. Every ring is an ellipse with this vertical factor so it is a true circle in metres.
+  const sheetVerticalScale = activeDrawing
+    ? activeDrawing.coordinateAspect
+      ? 1 / activeDrawing.coordinateAspect
+      : activeDrawing.imageWidth && activeDrawing.imageHeight
+      ? activeDrawing.imageWidth / activeDrawing.imageHeight
+      : 1
+    : 1;
+
+  // A plan has to read as ink on paper: a dark sheet is flipped to white paper with dark
+  // linework for display only (see utils/paperDrawing). The stored drawing is never touched.
+  const paperDataUrl = usePaperDrawing(activeDrawing?.dataUrl);
+  // A plan opens showing the whole sheet, never a corner of it.
+  const fitToScreen = () => {
+    const container = containerRef.current;
+    const sheet = container?.querySelector('[data-drawing-canvas]') as HTMLElement | null;
+    if (!container || !sheet || !sheet.offsetWidth || !sheet.offsetHeight) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    // The viewer toolbar floats over the top of the canvas and the page can be taller than the
+    // window, so the room the sheet actually has is measured from the real viewport, not from the
+    // container's own height.
+    const rect = container.getBoundingClientRect();
+    const topInset = 78; // the floating toolbar
+    const bottomInset = 78; // the "Switches on Plan" footer bar
+    const availableWidth = rect.width - 32;
+    const availableHeight = Math.min(rect.height, window.innerHeight - rect.top) - topInset - bottomInset;
+    if (availableWidth <= 0 || availableHeight <= 0) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const fit = Math.min(1, availableWidth / sheet.offsetWidth, availableHeight / sheet.offsetHeight);
+    setZoom(Math.max(0.15, Math.round(fit * 100) / 100));
+    // Nudge the sheet down so its top edge clears the toolbar.
+    setPan({ x: 0, y: Math.round((topInset - bottomInset) / 2) });
+  };
+
+  useEffect(() => {
+    const timer = setTimeout(fitToScreen, 60);
+    return () => clearTimeout(timer);
+    // Re-fit when a different sheet is opened.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDrawing?.id, activePage]);
   // The real hops: every link runs from the node a device reads from to the device itself.
   const meshLinks = zigbeeStatus.meshLinks.filter(
     link =>
@@ -207,8 +260,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
   };
 
   const handleResetZoom = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    fitToScreen();
   };
 
   // Direct upload handler from viewer
@@ -751,6 +803,29 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
             Place Hub
           </button>
 
+          {/* Coverage rings: off until he asks for them, so a plan opens readable */}
+          <button
+            onClick={() => {
+              const next = !project.zigbeeConfig.showWaveOverlay;
+              // One tap for the whole coverage view: the reach rings and the mesh links that say who
+              // reads from whom. The RF panel keeps them as two separate switches for fine control.
+              onUpdateProjectConfig({
+                ...project.zigbeeConfig,
+                showWaveOverlay: next,
+                showMeshLinks: next,
+              });
+            }}
+            className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg transition-all ${
+              project.zigbeeConfig.showWaveOverlay
+                ? 'bg-sky-500/20 text-sky-200 border border-sky-500/50 shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+            }`}
+            title="Show or hide the Zigbee reach rings on the plan"
+          >
+            <Radar className="w-3.5 h-3.5 text-sky-400" />
+            Coverage: {project.zigbeeConfig.showWaveOverlay ? 'ON' : 'OFF'}
+          </button>
+
           {/* Zigbee Mesh HEATWAVE Toggle & Settings */}
           <div className="relative">
             <button
@@ -961,14 +1036,14 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               transformOrigin: 'center center',
               transition: isDragging ? 'none' : 'transform 0.05s ease-out',
             }}
-            className={`relative inline-block border bg-slate-900 shadow-2xl rounded-sm ${
+            className={`relative inline-block border bg-white shadow-2xl rounded-sm ${
               draggingUnplacedId || placingUnplacedId ? 'border-amber-400/70 ring-2 ring-amber-400/30' : 'border-slate-800'
             }`}
           >
           {/* Base Drawing Image */}
           {activeDrawing?.dataUrl ? (
             <img
-              src={activeDrawing.dataUrl}
+              src={paperDataUrl || activeDrawing.dataUrl}
               alt={activeDrawing.name}
               className="max-w-none pointer-events-none block"
               style={{ width: '1200px', height: 'auto' }}
@@ -1005,7 +1080,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           )}
 
           {/* Zigbee Mesh RF Heatwave / Heatmap & Wave Overlay */}
-          {(project.zigbeeConfig.showWaveOverlay || project.zigbeeConfig.showHeatwave) && (
+          {(project.zigbeeConfig.showWaveOverlay ||
+            project.zigbeeConfig.showHeatwave ||
+            project.zigbeeConfig.showMeshLinks) && (
             <svg
               className="absolute inset-0 w-full h-full pointer-events-none"
               viewBox="0 0 1000 1000"
@@ -1074,9 +1151,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     const r = zigbeeStatus.normalizedRadius;
                     return (
                       <g key={`heatwave-hub-${hub.id}`}>
-                        <circle cx={hub.x} cy={hub.y} r={r} fill="url(#rfWeakGrad)" />
-                        <circle cx={hub.x} cy={hub.y} r={r * 0.8} fill="url(#rfGoodGrad)" />
-                        <circle cx={hub.x} cy={hub.y} r={r * 0.5} fill="url(#rfStrongGrad)" />
+                        <ellipse cx={hub.x} cy={hub.y} rx={r} ry={r * sheetVerticalScale} fill="url(#rfWeakGrad)" />
+                        <ellipse cx={hub.x} cy={hub.y} rx={r * 0.8} ry={r * 0.8 * sheetVerticalScale} fill="url(#rfGoodGrad)" />
+                        <ellipse cx={hub.x} cy={hub.y} rx={r * 0.5} ry={r * 0.5 * sheetVerticalScale} fill="url(#rfStrongGrad)" />
                       </g>
                     );
                   })}
@@ -1086,9 +1163,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     const r = zigbeeStatus.normalizedRadius;
                     return (
                       <g key={`heatwave-suggested-${hub.id}`} opacity={0.75}>
-                        <circle cx={hub.x} cy={hub.y} r={r} fill="url(#rfWeakGrad)" strokeDasharray="4 3" />
-                        <circle cx={hub.x} cy={hub.y} r={r * 0.8} fill="url(#rfGoodGrad)" />
-                        <circle cx={hub.x} cy={hub.y} r={r * 0.5} fill="url(#rfStrongGrad)" />
+                        <ellipse cx={hub.x} cy={hub.y} rx={r} ry={r * sheetVerticalScale} fill="url(#rfWeakGrad)" strokeDasharray="4 3" />
+                        <ellipse cx={hub.x} cy={hub.y} rx={r * 0.8} ry={r * 0.8 * sheetVerticalScale} fill="url(#rfGoodGrad)" />
+                        <ellipse cx={hub.x} cy={hub.y} rx={r * 0.5} ry={r * 0.5 * sheetVerticalScale} fill="url(#rfStrongGrad)" />
                       </g>
                     );
                   })}
@@ -1099,11 +1176,12 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                     .map(router => {
                       const r = zigbeeStatus.normalizedRadius * 0.85;
                       return (
-                        <circle
+                        <ellipse
                           key={`heatwave-router-${router.id}`}
                           cx={router.x}
                           cy={router.y}
-                          r={r}
+                          rx={r}
+                          ry={r * sheetVerticalScale}
                           fill="url(#routerHeatwaveGrad)"
                         />
                       );
@@ -1114,28 +1192,56 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               {/* 2. CONCENTRIC RF WAVE RINGS & PULSE */}
               {project.zigbeeConfig.showWaveOverlay && (
                 <>
+                  {/* The gateway's reach: one ring, no fill, with the distance written on it. */}
                   {pageHubs.map(hub => {
                     const r = zigbeeStatus.normalizedRadius;
                     return (
                       <g key={`hub-wave-${hub.id}`}>
-                        <circle cx={hub.x} cy={hub.y} r={r * 0.35} stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="3 3" fill="none" opacity="0.75" />
-                        <circle cx={hub.x} cy={hub.y} r={r * 0.7} stroke="#06b6d4" strokeWidth="1.5" strokeDasharray="4 4" fill="none" opacity="0.65" />
-                        <circle cx={hub.x} cy={hub.y} r={r} stroke="#06b6d4" strokeWidth="2" strokeDasharray="6 4" fill="none" opacity="0.8" />
-                        {project.zigbeeConfig.heatwaveAnimated && (
-                          <circle cx={hub.x} cy={hub.y} r={r} stroke="#38bdf8" strokeWidth="2" fill="none" className="rf-animated-ring" />
-                        )}
+                        <ellipse
+                          cx={hub.x}
+                          cy={hub.y}
+                          rx={r}
+                          ry={r * sheetVerticalScale}
+                          stroke="#38bdf8"
+                          strokeWidth="1.4"
+                          strokeDasharray="7 6"
+                          fill="none"
+                          opacity="0.6"
+                        />
+                        <text
+                          x={hub.x}
+                          y={Math.max(10, hub.y - r * sheetVerticalScale - 3)}
+                          fill="#7dd3fc"
+                          fontSize="11"
+                          textAnchor="middle"
+                          opacity="0.9"
+                        >
+                          {zigbeeStatus.effectiveRadiusMeters} m
+                        </text>
                       </g>
                     );
                   })}
 
+                  {/* Every mains-powered switch and repeater repeats the mesh, so each carries the
+                      same reach. One light ring each, no fill: at 29 devices this has to read as
+                      texture, not as 29 overlapping shapes. */}
                   {placedDetections
                     .filter(d => d.isZigbeeRouter)
                     .map(router => {
                       const r = zigbeeStatus.normalizedRadius * 0.75;
                       return (
-                        <g key={`router-wave-${router.id}`}>
-                          <circle cx={router.x} cy={router.y} r={r} stroke="#38bdf8" strokeWidth="1" strokeDasharray="3 3" fill="none" opacity="0.35" />
-                        </g>
+                        <ellipse
+                          key={`router-wave-${router.id}`}
+                          cx={router.x}
+                          cy={router.y}
+                          rx={r}
+                          ry={r * sheetVerticalScale}
+                          stroke="#7dd3fc"
+                          strokeWidth="0.9"
+                          strokeDasharray="2 7"
+                          fill="none"
+                          opacity="0.42"
+                        />
                       );
                     })}
                 </>
@@ -1159,24 +1265,44 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
             </svg>
           )}
 
-          {/* What the colours mean. The cloud is a signal-strength picture, not a measurement. */}
-          {project.zigbeeConfig.showHeatwave && pageHubs.length > 0 && (
-            <div className="absolute top-2 right-2 z-30 rounded-lg bg-slate-900/85 border border-slate-700 px-2.5 py-2 text-[10px] text-slate-200 space-y-1 pointer-events-none">
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> strong (inside half the reach)
+          {/* What the overlays mean. Both are model estimates from the drawing scale, not surveys. */}
+          <div className="absolute top-2 right-2 z-30 flex flex-col items-end gap-1.5 pointer-events-none">
+            {project.zigbeeConfig.showWaveOverlay &&
+              (pageHubs.length > 0 || placedDetections.some(d => d.isZigbeeRouter)) && (
+                <div className="rounded-lg bg-slate-900/85 border border-sky-700/60 px-2.5 py-2 text-[10px] text-slate-200 space-y-1">
+                  <div className="font-semibold text-sky-300">Coverage rings</div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-4 border-t border-dashed border-sky-400" /> gateway reach{' '}
+                    {zigbeeStatus.effectiveRadiusMeters} m
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-4 border-t border-dotted border-sky-300/70" /> each switch or repeater{' '}
+                    {Math.round(zigbeeStatus.effectiveRadiusMeters * 0.75 * 10) / 10} m
+                  </div>
+                  <div className="text-slate-400">
+                    indoor reach after wall loss ({project.zigbeeConfig.wallType.replace(/_/g, ' ')}), not a survey
+                  </div>
+                </div>
+              )}
+
+            {project.zigbeeConfig.showHeatwave && pageHubs.length > 0 && (
+              <div className="rounded-lg bg-slate-900/85 border border-slate-700 px-2.5 py-2 text-[10px] text-slate-200 space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" /> strong (inside half the reach)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-yellow-500" /> good (to 80%)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> weak (to the edge)
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-rose-600" /> dead zone: no gateway in reach
+                </div>
+                <div className="text-slate-400 pt-0.5">gateway mounted in a wall box, not on the ceiling</div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-yellow-500" /> good (to 80%)
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-orange-500" /> weak (to the edge)
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-600" /> dead zone: no gateway in reach
-              </div>
-              <div className="text-slate-400 pt-0.5">gateway mounted in a wall box, not on the ceiling</div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Placed Zigbee Hub Markers */}
           {pageHubs.map(hub => (

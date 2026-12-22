@@ -62,10 +62,10 @@ function createEmptyProject(name = 'Untitled Project'): Project {
       hubs: [],
       indoorRadiusMeters: 12,
       wallType: 'concrete_brick',
-      showWaveOverlay: true,
-      showMeshLinks: true,
+      showWaveOverlay: false,
+      showMeshLinks: false,
       highlightDeadZones: true,
-      showHeatwave: true,
+      showHeatwave: false,
       heatwaveIntensity: 0.65,
       heatwaveAnimated: true,
       drawingScaleWidthMeters: 25,
@@ -126,8 +126,15 @@ export default function App() {
       const lastActiveId = await getActiveProjectId();
 
       if (storedProjects.length > 0) {
-        setProjects(storedProjects);
-        const match = storedProjects.find(p => p.id === lastActiveId) || storedProjects[0];
+        // The reach rings and the heatwave are opt-in every time a plan opens. He reads the drawing
+        // far more often than he studies coverage, and a plan saved with them on used to open
+        // covered in rings. The toolbar switches bring them back for the session.
+        const openedProjects = storedProjects.map(p => ({
+          ...p,
+          zigbeeConfig: { ...p.zigbeeConfig, showWaveOverlay: false, showHeatwave: false, showMeshLinks: false },
+        }));
+        setProjects(openedProjects);
+        const match = openedProjects.find(p => p.id === lastActiveId) || openedProjects[0];
         setCurrentProjectId(match.id);
         currentProjectIdRef.current = match.id;
         if (match.drawings.length > 0) {
@@ -233,10 +240,10 @@ export default function App() {
         hubs: [],
         indoorRadiusMeters: 12,
         wallType: 'concrete_brick',
-        showWaveOverlay: true,
-        showMeshLinks: true,
+        showWaveOverlay: false,
+        showMeshLinks: false,
         highlightDeadZones: true,
-        showHeatwave: true,
+        showHeatwave: false,
         heatwaveIntensity: 0.65,
         heatwaveAnimated: true,
         drawingScaleWidthMeters: 25,

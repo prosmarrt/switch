@@ -406,9 +406,11 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
   const candidates: DxfCandidate[] = [];
 
   if (ctx) {
-    ctx.fillStyle = '#0f172a';
+    // A floor plan reads as ink on paper: a white sheet with dark linework. It used to be drawn as
+    // pale grey lines on a navy page, which at a glance looks like an empty dark screen.
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = '#475569';
+    ctx.strokeStyle = '#1e293b';
     ctx.lineWidth = 1;
 
     const mapX = (x: number) => 60 + ((x - minX) / spanX) * (width - 120);
@@ -418,7 +420,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
       const layer = ent.layer || '0';
       const isDeviceLayer = /^(S|SW)[1-4]$|SWITCH|SHUTTER|CURTAIN|HVAC|THERMO/i.test(layer);
 
-      ctx.strokeStyle = isDeviceLayer ? '#38bdf8' : '#475569';
+      ctx.strokeStyle = isDeviceLayer ? '#0369a1' : '#1e293b';
       ctx.lineWidth = isDeviceLayer ? 1.5 : 1;
 
       if (ent.type === 'LINE' && Array.isArray(ent.vertices) && ent.vertices.length >= 2) {
@@ -450,7 +452,7 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
         // A block reference is where a symbol actually sits on the plan.
         const px = mapX(ent.position.x);
         const py = mapY(ent.position.y);
-        ctx.strokeStyle = '#38bdf8';
+        ctx.strokeStyle = '#0284c7';
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.moveTo(px - 6, py);
