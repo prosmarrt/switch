@@ -209,6 +209,40 @@ export function getProductSkuDetails(
     };
   }
 
+  // Sensors are their own line in the bill of materials: they have no gang, they never join the
+  // switch totals, and each one is a different product with its own code.
+  if (
+    category === 'presence_sensor' ||
+    category === 'motion_sensor' ||
+    category === 'water_sensor' ||
+    category === 'gas_sensor'
+  ) {
+    const sensor: Record<string, { sku: string; title: string; techStandard: string }> = {
+      presence_sensor: {
+        sku: `PS-PRES-${protoSuffix}`,
+        title: `ProSmart mmWave Presence Sensor (${protoLabel})`,
+        techStandard: `${protoLabel} / 24 GHz mmWave / Presence & Illuminance / Battery`,
+      },
+      motion_sensor: {
+        sku: `PS-PIR-${protoSuffix}`,
+        title: `ProSmart PIR Motion Sensor (${protoLabel})`,
+        techStandard: `${protoLabel} / 120° PIR / Battery / Tamper Switch`,
+      },
+      water_sensor: {
+        sku: `PS-LEAK-${protoSuffix}`,
+        title: `ProSmart Water Leak Sensor (${protoLabel})`,
+        techStandard: `${protoLabel} / Flood Probe / 90 dB Local Alarm / Battery`,
+      },
+      gas_sensor: {
+        sku: `PS-GAS-${protoSuffix}`,
+        title: `ProSmart Gas Leak Detector (${protoLabel})`,
+        techStandard: `${protoLabel} / LPG & Methane / 85 dB Local Alarm`,
+      },
+    };
+    const entry = sensor[category];
+    return { ...entry, unit: 'PCS' };
+  }
+
   // A repeater only extends the mesh: it is not a switch, so it carries its own code and its own
   // line in the bill of materials instead of being implied by a count of router switches.
   if (category === 'repeater') {

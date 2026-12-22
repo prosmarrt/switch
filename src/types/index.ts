@@ -12,9 +12,27 @@ export type DeviceCategory =
   | 'ac_control'
   | 'gateway'
   | 'repeater'
+  | 'presence_sensor'
+  | 'motion_sensor'
+  | 'water_sensor'
+  | 'gas_sensor'
   | 'light_socket'
   | 'floor_light_socket'
   | 'unclassified';
+
+/**
+ * Sensors are battery devices that report, they do not switch anything: they have no gang, they
+ * never join the lighting totals, and they do not carry the mesh. They are counted on their own
+ * line so a switch count can never be read as a sensor count.
+ */
+export function isSensor(category: DeviceCategory): boolean {
+  return (
+    category === 'presence_sensor' ||
+    category === 'motion_sensor' ||
+    category === 'water_sensor' ||
+    category === 'gas_sensor'
+  );
+}
 
 /** Load points are counted for the plan, never as a smart device or a gang. */
 export function isLoadPoint(category: DeviceCategory): boolean {
@@ -296,6 +314,15 @@ export interface DeviceCountSummary {
     socketUnits: number;
     floorSocketUnits: number;
   };
+  /** Presence, motion, water and gas sensors: counted apart from switches, never as gangs. */
+  sensors: {
+    presence: number;
+    motion: number;
+    water: number;
+    gas: number;
+    totalUnits: number;
+    breakdownByType: Record<string, number>;
+  };
   unclassified: {
     totalUnits: number;
   };
@@ -304,6 +331,10 @@ export interface DeviceCountSummary {
     totalApproved: number;
     totalUnreviewed: number;
     totalFlagged: number;
+    /** Devices read from the drawing itself (DXF blocks, vector linework, model or local pass). */
+    fromDrawing: number;
+    /** Devices put on the plan by hand. Kept apart so a measured count is never mixed with one. */
+    byHand: number;
   };
 }
 
@@ -320,6 +351,7 @@ export interface RoomBreakdownRow {
   repeaters: number;
   dimmers: number;
   lightPoints: number;
+  sensors: number;
   unclassified: number;
   totalDevices: number;
   totalLightingGangs: number;
@@ -345,6 +377,7 @@ export interface FloorBreakdownRow {
   repeaters: number;
   dimmers: number;
   lightPoints: number;
+  sensors: number;
   unclassified: number;
   totalDevices: number;
   zigbeeHubs: number;

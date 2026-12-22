@@ -21,7 +21,7 @@ import {
   ScanLine,
   Download
 } from 'lucide-react';
-import { Project, DeviceDetection, DrawingFile, SmartProtocol, SwitchHardwareType, DrawingBuildingInfo, SwitchWay } from '../types';
+import { Project, DeviceDetection, DrawingFile, SmartProtocol, SwitchHardwareType, DrawingBuildingInfo, SwitchWay, isSensor } from '../types';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SmartArchitectureBar } from './SmartArchitectureBar';
 import { ProtocolSelectorModal } from './ProtocolSelectorModal';
@@ -149,7 +149,9 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   // out of the switch total. The header shows both so the two numbers never look like a mistake.
   const markedSwitches = currentDetections.filter(d => d.category === 'light_switch').length;
   const markedDimmers = currentDetections.filter(d => d.category === 'dimmer').length;
-  const markedLoadPoints = currentDetections.length - markedSwitches - markedDimmers;
+  const markedSensors = currentDetections.filter(d => isSensor(d.category)).length;
+  const markedLoadPoints =
+    currentDetections.length - markedSwitches - markedDimmers - markedSensors;
 
   const lightSwitches = currentDetections.filter(d => d.category === 'light_switch');
   const oneWaySwitches = lightSwitches.filter(d => d.way === 'oneWay');
@@ -171,6 +173,20 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
   const acDetections = currentDetections.filter(d => d.category === 'ac_control');
   const gatewayDetections = currentDetections.filter(d => d.category === 'gateway');
   const repeaterDetections = currentDetections.filter(d => d.category === 'repeater');
+  // Sensors are counted on their own line: they are not switches and they carry no gang.
+  const presenceSensors = currentDetections.filter(d => d.category === 'presence_sensor');
+  const motionSensors = currentDetections.filter(d => d.category === 'motion_sensor');
+  const waterSensors = currentDetections.filter(d => d.category === 'water_sensor');
+  const gasSensors = currentDetections.filter(d => d.category === 'gas_sensor');
+  const sensorDetections = [
+    ...presenceSensors,
+    ...motionSensors,
+    ...waterSensors,
+    ...gasSensors,
+  ];
+  // A count read from the drawing and a count put on it by hand are two different claims.
+  const fromDrawingCount = currentDetections.filter(d => d.source !== 'manual').length;
+  const byHandCount = currentDetections.filter(d => d.source === 'manual').length;
 
   // Run switch auto-detection strictly via server API with deterministic client-side counter
   /**
@@ -310,7 +326,8 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
       source: 'manual',
       protocol: activeProtocol,
       switchHardwareType: activeHardware,
-      isZigbeeRouter: true,
+      // A battery sensor reports over the mesh but cannot repeat it.
+      isZigbeeRouter: !isSensor(category),
       notes: `Added by hand via Switch Counter (${skuInfo.sku})`,
     });
   };
@@ -487,6 +504,9 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
             </span>
             <span className="text-[11px] text-teal-400 font-mono">
               Repeaters: {repeaterDetections.length}
+            </span>
+            <span className="text-[11px] text-cyan-400 font-mono">
+              Sensors: {sensorDetections.length}
             </span>
             {needsReviewDetections.length > 0 && (
               <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold text-[11px]">
@@ -696,6 +716,15 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
               </span>
               <span className="font-mono font-bold text-emerald-400 text-sm tabular-nums">
                 {totalLightingGangs} gangs
+              </span>
+              <span className="text-slate-500">|</span>
+              <span
+                className="text-[11px] text-slate-400"
+                title="Devices read from the drawing are a measurement. Devices placed by hand are a decision, and the two are never added into one unlabelled number."
+              >
+                From the drawing: <span className="font-mono font-bold text-sky-300">{fromDrawingCount}</span>
+                {' · '}
+                By hand: <span className="font-mono font-bold text-amber-300">{byHandCount}</span>
               </span>
             </div>
           </div>
@@ -1032,6 +1061,83 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
           </div>
         </div>
 
+        {/* Sensors: their own line, never a gang */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {([
+            {
+              category: 'presence_sensor' as DeviceDetection['category'],
+              label: 'Presence',
+              hint: 'mmWave, room-level',
+              count: presenceSensors.length,
+              ring: 'border-cyan-500/30',
+              text: 'text-cyan-300',
+              icon: '◎',
+            },
+            {
+              category: 'motion_sensor' as DeviceDetection['category'],
+              label: 'Motion (PIR)',
+              hint: 'movement only',
+              count: motionSensors.length,
+              ring: 'border-cyan-700/40',
+              text: 'text-cyan-400',
+              icon: '⌁',
+            },
+            {
+              category: 'water_sensor' as DeviceDetection['category'],
+              label: 'Water / Leak',
+              hint: 'wet rooms, tanks',
+              count: waterSensors.length,
+              ring: 'border-blue-500/30',
+              text: 'text-blue-300',
+              icon: '≈',
+            },
+            {
+              category: 'gas_sensor' as DeviceDetection['category'],
+              label: 'Gas',
+              hint: 'kitchen, cylinder',
+              count: gasSensors.length,
+              ring: 'border-orange-500/30',
+              text: 'text-orange-300',
+              icon: '◍',
+            },
+          ]).map(sensor => (
+            <div
+              key={sensor.category}
+              className={`p-3 rounded-xl bg-slate-900 border ${sensor.ring} flex flex-col gap-1.5`}
+            >
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-bold ${sensor.text} flex items-center gap-1.5`}>
+                  <span className="text-base leading-none">{sensor.icon}</span>
+                  {sensor.label}
+                </span>
+                <span className={`font-mono font-bold text-lg tabular-nums ${sensor.text}`}>
+                  {sensor.count}
+                </span>
+              </div>
+              <span className="text-[10px] text-slate-500 leading-tight">
+                {sensor.hint} · counted apart from switches, no gang
+              </span>
+              <div className="flex items-center gap-1 justify-end">
+                <button
+                  onClick={() => handleQuickDecrementSwitch(0, sensor.category)}
+                  disabled={sensor.count === 0}
+                  className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+                  title={`Remove one ${sensor.label} sensor`}
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <button
+                  onClick={() => handleQuickAddSwitch(0, sensor.category)}
+                  className="p-1 rounded bg-cyan-700 hover:bg-cyan-600 text-white"
+                  title={`Add one ${sensor.label} sensor`}
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
         {/* ProSmart Counting Constitution Callout */}
         <div className="p-4 rounded-xl bg-sky-950/40 border border-sky-800/40 flex items-start gap-3">
           <ShieldCheck className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
@@ -1191,6 +1297,10 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                     const isAc = det.category === 'ac_control';
                     const isGateway = det.category === 'gateway';
                     const isRepeater = det.category === 'repeater';
+                    const isPresence = det.category === 'presence_sensor';
+                    const isMotion = det.category === 'motion_sensor';
+                    const isWater = det.category === 'water_sensor';
+                    const isGas = det.category === 'gas_sensor';
 
                     const pinColor = is1G ? '#0284c7' :
                                      is2G ? '#2563eb' :
@@ -1200,9 +1310,13 @@ export const SwitchCounterView: React.FC<SwitchCounterViewProps> = ({
                                      isShutter ? '#059669' :
                                      isAc ? '#d97706' :
                                      isRepeater ? '#0d9488' :
-                                     isGateway ? '#9333ea' : '#64748b';
+                                     isGateway ? '#9333ea' :
+                                     isPresence ? '#0891b2' :
+                                     isMotion ? '#0e7490' :
+                                     isWater ? '#3b82f6' :
+                                     isGas ? '#ea580c' : '#64748b';
 
-                    const baseLabel = is1G ? '1G' : is2G ? '2G' : is3G ? '3G' : is4G ? '4G' : isUnclearLight ? '?G' : isShutter ? 'SH' : isAc ? 'AC' : isRepeater ? 'RPT' : isGateway ? 'GW' : '?';
+                    const baseLabel = is1G ? '1G' : is2G ? '2G' : is3G ? '3G' : is4G ? '4G' : isUnclearLight ? '?G' : isShutter ? 'SH' : isAc ? 'AC' : isRepeater ? 'RPT' : isGateway ? 'GW' : isPresence ? 'PRS' : isMotion ? 'PIR' : isWater ? 'WTR' : isGas ? 'GAS' : '?';
                     const waySuffix = det.category === 'light_switch'
                       ? det.way === 'twoWay' ? '-2W' : det.way === 'oneWay' ? '-1W' : ''
                       : '';

@@ -309,6 +309,21 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
     ]);
   }
 
+  if (summary.sensors.totalUnits > 0) {
+    summaryBody.push([
+      'Sensors (presence / motion / water / gas)',
+      `${summary.sensors.totalUnits} units`,
+      `${summary.sensors.presence} presence, ${summary.sensors.motion} motion, ` +
+        `${summary.sensors.water} water, ${summary.sensors.gas} gas — no gang`,
+      reviewLabel(d =>
+        d.category === 'presence_sensor' ||
+        d.category === 'motion_sensor' ||
+        d.category === 'water_sensor' ||
+        d.category === 'gas_sensor'
+      ),
+    ]);
+  }
+
   if (summary.repeaters.totalUnits > 0) {
     summaryBody.push([
       'Range Extenders / Repeaters',
