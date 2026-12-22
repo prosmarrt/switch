@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { Project, DeviceDetection, ZigbeeHub, DrawingFile, Floor, SmartProtocol, SwitchHardwareType, DrawingBuildingInfo, AnalysisPath } from './types';
+import { Project, DeviceDetection, ZigbeeHub, DrawingFile, Floor, SmartProtocol, SwitchHardwareType, DrawingBuildingInfo, AnalysisPath, UnitType } from './types';
 import { Header } from './components/Header';
 import { DrawingViewer } from './components/DrawingViewer';
 import { DeviceReviewTable } from './components/DeviceReviewTable';
@@ -209,6 +209,10 @@ export default function App() {
     name: string;
     clientName: string;
     location: string;
+    unitType?: UnitType;
+    contactEmail?: string;
+    contactPhone?: string;
+    preparedBy?: string;
     date: string;
     notes: string;
     defaultProtocol?: SmartProtocol;
@@ -221,6 +225,10 @@ export default function App() {
       name: data.name,
       clientName: data.clientName,
       location: data.location,
+      unitType: data.unitType || 'villa',
+      contactEmail: data.contactEmail || '',
+      contactPhone: data.contactPhone || '',
+      preparedBy: data.preparedBy || '',
       date: data.date,
       notes: data.notes,
       defaultProtocol: data.defaultProtocol || 'zigbee',
@@ -276,6 +284,10 @@ export default function App() {
       name: data.name,
       clientName: data.clientName,
       location: data.location,
+      unitType: data.unitType ?? target.unitType ?? 'villa',
+      contactEmail: data.contactEmail ?? target.contactEmail ?? '',
+      contactPhone: data.contactPhone ?? target.contactPhone ?? '',
+      preparedBy: data.preparedBy ?? target.preparedBy ?? '',
       date: data.date,
       notes: data.notes,
       defaultProtocol: data.defaultProtocol ?? target.defaultProtocol,
@@ -514,6 +526,20 @@ export default function App() {
   // Dragging a gateway on the plan: the position is the only thing that changes, and every
   // coverage number on screen is derived from it, so the screen follows the finger.
   const handleMoveHub = (hubId: string, x: number, y: number) => {
+    // A gateway drawn on the sheet is a device, not an entry in the planner's hub list. Its marker
+    // still has to move when he drags it: filtering the hub list by that id found nothing, so the
+    // drag did nothing at all and the only way to move the gateway was to place a new one. A
+    // gateway symbol is moved by moving the symbol.
+    if (hubId.startsWith('hub-from-plan-')) {
+      const deviceId = hubId.replace('hub-from-plan-', '');
+      updateCurrentProject(prev => ({
+        ...prev,
+        detections: prev.detections.map(device =>
+          device.id === deviceId ? { ...device, x, y, status: 'modified' as const } : device
+        ),
+      }));
+      return;
+    }
     updateCurrentProject(prev => ({
       ...prev,
       zigbeeConfig: {

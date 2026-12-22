@@ -259,11 +259,21 @@ export interface ReportSettings {
   notes: string;
 }
 
+/** What kind of property the plan is for. The same set as the WiFi planner. */
+export type UnitType = 'villa' | 'apartment' | 'townhouse' | 'office' | 'penthouse' | 'custom';
+
 export interface Project {
   id: string;
   name: string;
   clientName: string;
   location: string;
+  /** Property category, same set and wording as the WiFi planner. */
+  unitType?: UnitType;
+  /** Client contact details, printed on the report. Free text, never validated. */
+  contactEmail?: string;
+  contactPhone?: string;
+  /** Who prepared the plan. Falls back to the report's engineer name when empty. */
+  preparedBy?: string;
   date: string;
   notes: string;
   floors?: Floor[];

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { Project, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
+import { clientNameOf } from '../utils/projectIdentity';
 import { buildInstallationPlan } from '../utils/installationPlan';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
@@ -115,7 +116,7 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Project: <span className="text-slate-200 font-semibold">{project.name}</span> · Client: <span className="text-slate-200 font-semibold">{project.clientName || 'N/A'}</span> · Location: <span className="text-slate-300">{project.location || 'Cairo, Egypt'}</span>
+              Project: <span className="text-slate-200 font-semibold">{project.name}</span> · Client: <span className="text-slate-200 font-semibold">{clientNameOf(project)}</span> · Site: <span className="text-slate-300">{project.location || 'Cairo, Egypt'}</span>
             </p>
           </div>
         </div>

@@ -1,10 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Project, SmartProtocol, SwitchHardwareType } from '../types';
+import { Project, SmartProtocol, SwitchHardwareType, UnitType } from '../types';
+import { UNIT_TYPES } from '../utils/projectIdentity';
 
 export interface ProjectData {
   name: string;
   clientName: string;
   location: string;
+  unitType?: UnitType;
+  contactEmail?: string;
+  contactPhone?: string;
+  preparedBy?: string;
   date: string;
   notes: string;
   defaultProtocol?: SmartProtocol;
@@ -30,6 +35,10 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [name, setName] = useState('');
   const [clientName, setClientName] = useState('');
   const [location, setLocation] = useState('');
+  const [unitType, setUnitType] = useState<UnitType | ''>('villa');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [preparedBy, setPreparedBy] = useState('');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
   const [notes, setNotes] = useState('');
   const [defaultProtocol, setDefaultProtocol] = useState<SmartProtocol>('zigbee');
@@ -43,6 +52,10 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     setName(editingProject?.name ?? '');
     setClientName(editingProject?.clientName ?? '');
     setLocation(editingProject?.location ?? '');
+    setUnitType(editingProject ? editingProject.unitType ?? '' : 'villa');
+    setContactEmail(editingProject?.contactEmail ?? '');
+    setContactPhone(editingProject?.contactPhone ?? '');
+    setPreparedBy(editingProject?.preparedBy ?? '');
     setDate(editingProject?.date || new Date().toISOString().split('T')[0]);
     setNotes(editingProject?.notes ?? '');
     setDefaultProtocol(editingProject?.defaultProtocol ?? 'zigbee');
@@ -59,6 +72,10 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       name: name.trim(),
       clientName: clientName.trim(),
       location: location.trim(),
+      unitType: unitType || undefined,
+      contactEmail: contactEmail.trim(),
+      contactPhone: contactPhone.trim(),
+      preparedBy: preparedBy.trim(),
       date,
       notes: notes.trim(),
       defaultProtocol,
@@ -75,6 +92,10 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     setName('');
     setClientName('');
     setLocation('');
+    setUnitType('villa');
+    setContactEmail('');
+    setContactPhone('');
+    setPreparedBy('');
     setNotes('');
     setDefaultProtocol('zigbee');
     setDefaultSwitchHardwareType('touch_push');
@@ -117,7 +138,23 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-slate-300 font-medium block mb-1">Client Name (Optional)</label>
+              <label className="text-slate-300 font-medium block mb-1">Unit Type (Property Category)</label>
+              <select
+                value={unitType}
+                onChange={e => setUnitType(e.target.value as UnitType | '')}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 focus:outline-none focus:border-sky-500"
+              >
+                {unitType === '' && <option value="">Not set — prints as Residential Property</option>}
+                {UNIT_TYPES.map(unit => (
+                  <option key={unit.id} value={unit.id}>
+                    {unit.label} — {unit.tagline}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-slate-300 font-medium block mb-1">Client Full Name</label>
               <input
                 type="text"
                 placeholder="e.g. Eng. Ahmed El-Sayed"
@@ -125,18 +162,56 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 onChange={e => setClientName(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
               />
+              <p className="text-[10px] text-slate-500 mt-1">
+                Left empty, the project name is printed as the client. Nothing typed here is ever overwritten.
+              </p>
             </div>
+          </div>
 
+          <div>
+            <label className="text-slate-300 font-medium block mb-1">Project / Site Address</label>
+            <input
+              type="text"
+              placeholder="e.g. New Cairo, Fifth Settlement"
+              value={location}
+              onChange={e => setLocation(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-slate-300 font-medium block mb-1">Location / Site (Optional)</label>
+              <label className="text-slate-300 font-medium block mb-1">Contact Email</label>
               <input
-                type="text"
-                placeholder="e.g. New Cairo, Fifth Settlement"
-                value={location}
-                onChange={e => setLocation(e.target.value)}
+                type="email"
+                placeholder="client@example.com"
+                value={contactEmail}
+                onChange={e => setContactEmail(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
               />
             </div>
+
+            <div>
+              <label className="text-slate-300 font-medium block mb-1">Contact Phone</label>
+              <input
+                type="text"
+                placeholder="+20 100 000 0000"
+                value={contactPhone}
+                onChange={e => setContactPhone(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-slate-300 font-medium block mb-1">Prepared By (Engineer/Firm)</label>
+            <input
+              type="text"
+              placeholder="e.g. ProSmart Technical Team"
+              value={preparedBy}
+              onChange={e => setPreparedBy(e.target.value)}
+              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+            />
           </div>
 
           {/* Communication Protocol Selector */}

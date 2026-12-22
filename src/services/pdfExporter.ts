@@ -5,6 +5,7 @@ import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshSt
 import { buildInstallationPlan } from '../utils/installationPlan';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from './smartHardwareConfig';
 import { describeCountSource } from '../utils/countSource';
+import { clientNameOf, contactDetailsOf, getUnitTypeLabel, preparedByOf } from '../utils/projectIdentity';
 
 /** A colour stop of a radial signal cloud, in PDF's 0-255 space with its own opacity. */
 interface CloudStop {
@@ -168,31 +169,50 @@ export async function exportProjectToPdfReport(project: Project): Promise<void> 
   });
   doc.text(`Generated: ${dateStr} · Project ID: ${project.id.slice(0, 12)}`, pageWidth - margin, 21, { align: 'right' });
 
-  // Project Information Box
+  // Project Information Box. The client block is read from the project at the moment of export, so
+  // renaming the project or filling in a client field shows up in the next report with no other step.
   let yPos = 40;
+  const clientName = clientNameOf(project);
+  const siteAddress = (project.location || '').trim();
+  const contactLine = contactDetailsOf(project);
+  const preparedBy = preparedByOf(project);
   doc.setFillColor(241, 245, 249);
-  doc.roundedRect(margin, yPos, pageWidth - margin * 2, 28, 2, 2, 'F');
+  doc.roundedRect(margin, yPos, pageWidth - margin * 2, 36, 2, 2, 'F');
   doc.setDrawColor(203, 213, 225);
-  doc.roundedRect(margin, yPos, pageWidth - margin * 2, 28, 2, 2, 'S');
+  doc.roundedRect(margin, yPos, pageWidth - margin * 2, 36, 2, 2, 'S');
 
   doc.setTextColor(15, 23, 42);
   doc.setFontSize(10.5);
   doc.setFont('helvetica', 'bold');
   doc.text(`Project: ${project.name}`, margin + 5, yPos + 6.5);
 
-  doc.setFontSize(8);
+  // The same four fields, in the same order and with the same wording as the WiFi planner's report.
+  doc.setFontSize(6.5);
+  doc.setTextColor(100, 116, 139);
+  doc.text('CLIENT FULL NAME', margin + 5, yPos + 12.5);
+  doc.text('PROJECT SITE / ADDRESS', margin + 94, yPos + 12.5);
+  doc.text('PREPARED BY', margin + 5, yPos + 19.5);
+  doc.text('CONTACT DETAILS', margin + 94, yPos + 19.5);
+
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.setTextColor(15, 23, 42);
+  doc.text(clientName || 'Not stated', margin + 5, yPos + 16.5);
+  doc.text(siteAddress || 'Not stated', margin + 94, yPos + 16.5);
+
   doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Client: ${project.clientName || 'N/A'} · Site: ${project.location || 'N/A'}`, margin + 5, yPos + 13.5);
-  doc.text(`Protocol: ${SMART_PROTOCOLS[activeProtocol].name}`, margin + 5, yPos + 20);
-  doc.text(`Hardware: ${SWITCH_HARDWARE_TYPES[activeHardware].name}`, margin + 5, yPos + 25.5);
+  doc.text(preparedBy || 'Not stated', margin + 5, yPos + 23.5);
+  doc.text(contactLine || 'Not stated', margin + 94, yPos + 23.5);
 
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Unit type: ${getUnitTypeLabel(project.unitType)} · Protocol: ${SMART_PROTOCOLS[activeProtocol].name}`, margin + 5, yPos + 30);
   const floorNames = floorRows.map(f => f.floorName).join(', ');
-  doc.text(`Floors: ${floorRows.length} (${floorNames.length > 32 ? floorNames.slice(0, 32) + '...' : floorNames})`, margin + 94, yPos + 13.5);
-  doc.text(`Engineer: ${project.reportSettings.engineerName || 'ProSmart Technical Team'}`, margin + 94, yPos + 20);
-  doc.text(`Mount: ${SWITCH_HARDWARE_TYPES[activeHardware].formFactor.slice(0, 36)}`, margin + 94, yPos + 25.5);
+  doc.text(`Floors: ${floorRows.length} (${floorNames.length > 30 ? floorNames.slice(0, 30) + '...' : floorNames})`, margin + 94, yPos + 30);
 
-  yPos += 33;
+  yPos += 41;
 
   // Where the numbers came from, before any figure is shown. jsPDF's built-in fonts carry no
   // Arabic glyphs, so this block is English here and Arabic on screen and in the printed report.

@@ -1432,6 +1432,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               {selectedHubId === hub.id && (
                 <div className="absolute left-1/2 -translate-x-1/2 top-full mt-7 whitespace-nowrap flex items-center gap-1 rounded-lg bg-slate-900 border border-purple-500/60 px-1.5 py-1 shadow-xl">
                   <span className="text-[10px] text-purple-200 font-bold px-1">{hub.name}</span>
+                  <span className="text-[9px] text-slate-400 px-1">drag it to move it</span>
                   <button
                     onClick={event => {
                       event.stopPropagation();
@@ -1456,7 +1457,7 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
               <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:flex flex-col items-center bg-slate-900 border border-purple-500/60 text-slate-100 text-xs px-2.5 py-1.5 rounded-lg shadow-2xl whitespace-nowrap pointer-events-auto">
                 <span className="font-bold text-purple-300">{hub.name}</span>
                 <span className="text-[10px] text-slate-400">{hub.model}</span>
-                <span className="text-[10px] text-slate-500">click to select</span>
+                <span className="text-[10px] text-slate-400 font-semibold">drag to move · click to select</span>
               </div>
             </div>
           ))}

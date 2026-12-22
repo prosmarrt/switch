@@ -1,6 +1,7 @@
 import React from 'react';
 import { Project, SmartProtocol, SwitchHardwareType } from '../types';
 import { calculateDeviceSummaries, calculateRoomBreakdown, calculateZigbeeMeshStatus, calculateFloorBreakdown } from '../utils/calculator';
+import { clientNameOf, contactDetailsOf, getUnitTypeLabel, preparedByOf } from '../utils/projectIdentity';
 import { buildInstallationPlan } from '../utils/installationPlan';
 import { ProSmartLogo } from './ProSmartLogo';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
@@ -40,6 +41,11 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
     project.zigbeeConfig.hubs
   );
 
+  // Read at print time from the live project, never cached in the report settings.
+  const clientName = clientNameOf(project);
+  const contactLine = contactDetailsOf(project);
+  const preparedBy = preparedByOf(project);
+
   return (
     <div className="print-only p-8 bg-white text-slate-900 font-sans">
       {/* Print Header with ProSmart Logo */}
@@ -60,12 +66,14 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
         </div>
       </div>
 
-      {/* Project Metadata */}
+      {/* Project Metadata. Same four client fields, in the same order, as the WiFi planner's report. */}
       <div className="bg-slate-50 border border-slate-300 rounded p-4 mb-6 text-xs grid grid-cols-2 gap-2">
         <p><strong>Project Name:</strong> {project.name}</p>
-        <p><strong>Client:</strong> {project.clientName || 'N/A'}</p>
-        <p><strong>Location:</strong> {project.location || 'N/A'}</p>
-        <p><strong>Engineer:</strong> {project.reportSettings.engineerName || 'ProSmart Technical Team'}</p>
+        <p><strong>Client Full Name:</strong> {clientName || 'Not stated'}</p>
+        <p><strong>Project Site / Address:</strong> {project.location || 'Not stated'}</p>
+        <p><strong>Prepared By:</strong> {preparedBy || 'Not stated'}</p>
+        <p><strong>Contact Details:</strong> {contactLine || 'Not stated'}</p>
+        <p><strong>Unit Type:</strong> {getUnitTypeLabel(project.unitType)}</p>
         <p><strong>Smart Protocol:</strong> <span className="font-bold text-sky-800">{SMART_PROTOCOLS[activeProtocol]?.name || activeProtocol}</span></p>
         <p><strong>Switch Form Factor:</strong> <span className="font-bold text-indigo-800">{SWITCH_HARDWARE_TYPES[activeHardware]?.name || activeHardware}</span> ({SWITCH_HARDWARE_TYPES[activeHardware]?.formFactor})</p>
         <p className="col-span-2"><strong>Notes:</strong> {project.notes || 'All switches calculated by physical unit and confirmed gang count.'}</p>
