@@ -170,6 +170,9 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
           <span className="text-[11px] text-sky-400 block mt-1 font-mono">
             {summary.lighting.totalGangs} lighting gangs
           </span>
+          <span className="text-[10px] block mt-1 font-mono text-slate-500">
+            {summary.totals.fromDrawing} from the drawing · {summary.totals.byHand} by hand
+          </span>
         </div>
 
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800">
@@ -248,7 +251,53 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
             <span className="text-slate-500"> — mesh range extenders, not switches</span>
           ) : null}
         </span>
+        <span className="text-slate-400">
+          <strong className="text-white tabular-nums">{summary.sensors.totalUnits}</strong> sensor(s)
+          <span className="text-slate-500">
+            {' '}
+            ({summary.sensors.presence} presence, {summary.sensors.motion} motion, {summary.sensors.water}{' '}
+            water, {summary.sensors.gas} gas) — no gang, counted apart from switches
+          </span>
+        </span>
         <span className="text-slate-500">Read against the project symbol legend.</span>
+      </div>
+
+      {/* Sensors: four kinds, one line each, never mixed into the switch totals */}
+      <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 space-y-3">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider">4. Sensors</h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Presence, motion, water and gas. A sensor has no gang and never adds to the switch count.
+            </p>
+          </div>
+          <span className="text-xs font-mono text-cyan-400 font-bold tabular-nums">
+            {summary.sensors.totalUnits} units
+          </span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+          {[
+            { label: 'Presence', count: summary.sensors.presence, tone: 'text-cyan-300' },
+            { label: 'Motion (PIR)', count: summary.sensors.motion, tone: 'text-cyan-400' },
+            { label: 'Water / Leak', count: summary.sensors.water, tone: 'text-blue-300' },
+            { label: 'Gas', count: summary.sensors.gas, tone: 'text-orange-300' },
+          ].map(row => (
+            <div key={row.label} className="p-2.5 rounded-lg bg-slate-800/40 flex items-center justify-between">
+              <span className="text-xs text-slate-300">{row.label}</span>
+              <span className={`font-mono font-bold tabular-nums ${row.tone}`}>{row.count}</span>
+            </div>
+          ))}
+        </div>
+        {Object.keys(summary.sensors.breakdownByType).length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            {Object.entries(summary.sensors.breakdownByType).map(([type, count]) => (
+              <div key={type} className="flex justify-between items-center text-xs p-2 rounded-lg bg-slate-800/30">
+                <span className="text-slate-300">{type}</span>
+                <span className="font-mono font-bold text-white tabular-nums">{count} units</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Section 1: Lighting Switch Summary Table (Strict Gang Grouping) */}
@@ -552,6 +601,18 @@ export const QuantitySummaryDashboard: React.FC<QuantitySummaryDashboardProps> =
                 { ...getProductSkuDetails(activeProtocol, activeHardware, 'light_switch', 4), qty: summary.lighting.fourGang.units },
                 { ...getProductSkuDetails(activeProtocol, activeHardware, 'shutter_switch', 0), qty: summary.shutters.totalUnits },
                 { ...getProductSkuDetails(activeProtocol, activeHardware, 'ac_control', 0), qty: summary.acControls.totalUnits },
+                ...(summary.sensors.presence > 0
+                  ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'presence_sensor', 0), qty: summary.sensors.presence }]
+                  : []),
+                ...(summary.sensors.motion > 0
+                  ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'motion_sensor', 0), qty: summary.sensors.motion }]
+                  : []),
+                ...(summary.sensors.water > 0
+                  ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'water_sensor', 0), qty: summary.sensors.water }]
+                  : []),
+                ...(summary.sensors.gas > 0
+                  ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'gas_sensor', 0), qty: summary.sensors.gas }]
+                  : []),
                 ...(summary.repeaters.totalUnits > 0
                   ? [{ ...getProductSkuDetails(activeProtocol, activeHardware, 'repeater', 0), qty: summary.repeaters.totalUnits }]
                   : []),

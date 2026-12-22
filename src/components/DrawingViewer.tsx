@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { 
   ZoomIn, 
   ZoomOut, 
@@ -25,7 +25,7 @@ import {
   Sparkles,
   Building2
 } from 'lucide-react';
-import { Project, DeviceDetection, DeviceCategory, ZigbeeHub, DrawingFile, SwitchWay } from '../types';
+import { Project, DeviceDetection, DeviceCategory, ZigbeeHub, DrawingFile, SwitchWay, isSensor } from '../types';
 import { calculateZigbeeMeshStatus, gatewayDetectionsAsHubs } from '../utils/calculator';
 import { buildPlacementRecommendation } from '../utils/placementAdvisor';
 import { withoutDuplicateSheets } from '../utils/sheetIdentity';
@@ -34,6 +34,7 @@ import { vectorSymbolsToDetections } from '../utils/vectorPdf';
 import { ProSmartLogo } from './ProSmartLogo';
 import { formatDetectionSource } from '../utils/detectionMapper';
 import { ConfirmModal } from './ConfirmModal';
+import { buildRoomMap, prettyRoomName } from '../utils/roomMap';
 
 interface DrawingViewerProps {
   project: Project;
@@ -293,6 +294,9 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         onSelectDrawing(newDrawing.id);
         // The symbols the DXF reader found have to reach the project, not just the drawing card:
         // without this the viewer shows the plan and the counter still reads zero.
+        // The drawing's own room names decide which room each symbol sits in, so the review table
+        // and the room breakdown say "Bedroom 1" instead of "Unknown Room".
+        const importRoomMap = buildRoomMap(dxfResult.wallSegments, dxfResult.roomLabels);
         const fullDetections: DeviceDetection[] = (dxfResult.extractedDetections || []).map((d, idx) => ({
           id: `det-dxf-${Date.now()}-${idx}`,
           projectId: project.id,
@@ -302,13 +306,20 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
           gangCount: d.category === 'light_switch' ? (d.gangCount ?? null) : null,
           way: d.way ?? null,
           subType: d.subType || 'Smart Switch',
-          room: d.room || 'Unknown Room',
+          room:
+            d.room && d.room !== 'Unknown Room'
+              ? d.room
+              : (() => {
+                  const named = importRoomMap?.roomAt(d.x ?? 500, d.y ?? 500);
+                  return named ? prettyRoomName(named) : 'Unknown Room';
+                })(),
           x: d.x ?? 500,
           y: d.y ?? 500,
           status: 'approved',
           source: 'cad_vector',
           approximate: false,
-          isZigbeeRouter: true,
+          // A battery sensor reports through the mesh; it cannot repeat it.
+          isZigbeeRouter: !isSensor(d.category || 'light_switch'),
           notes: d.notes,
         }));
         if (fullDetections.length > 0) {
@@ -357,6 +368,13 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     }
   };
 
+  // The drawing's own room names and walls, turned into a lookup so a hand-placed device takes
+  // the name of the room it sits in - and keeps following it when it is dragged.
+  const roomMap = useMemo(
+    () => buildRoomMap(activeDrawing?.wallSegments, activeDrawing?.roomLabels),
+    [activeDrawing?.id, activeDrawing?.wallSegments, activeDrawing?.roomLabels]
+  );
+
   const getPinVisual = (device: DeviceDetection) => {
     let badgeBg = 'bg-sky-500';
     let label = '1G';
@@ -404,6 +422,18 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
     } else if (device.category === 'repeater') {
       badgeBg = 'bg-teal-600';
       label = 'RPT';
+    } else if (device.category === 'presence_sensor') {
+      badgeBg = 'bg-cyan-600';
+      label = 'PRS';
+    } else if (device.category === 'motion_sensor') {
+      badgeBg = 'bg-cyan-700';
+      label = 'PIR';
+    } else if (device.category === 'water_sensor') {
+      badgeBg = 'bg-blue-500';
+      label = 'WTR';
+    } else if (device.category === 'gas_sensor') {
+      badgeBg = 'bg-orange-600';
+      label = 'GAS';
     } else {
       badgeBg = 'bg-rose-600';
       label = '?';
@@ -520,11 +550,18 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         repeater: 'Mains Range Extender / Repeater',
         dimmer: 'Dimmer Switch',
         double_dimmer: 'Double Dimmer Switch',
+        presence_sensor: 'Presence Sensor (mmWave)',
+        motion_sensor: 'Motion Sensor (PIR)',
+        water_sensor: 'Water Leak Sensor',
+        gas_sensor: 'Gas Sensor',
         light_socket: 'Light Socket (load point)',
         floor_light_socket: 'Floor Light Socket (load point)',
         unclassified: 'Unclassified Control Point',
       };
 
+      // The room it is dropped in is the room it belongs to, read from the drawing's own room
+      // names and walls, so the review table and the room breakdown agree with the plan.
+      const placedRoom = roomMap?.roomAt(normX, normY);
       const newDev: Omit<DeviceDetection, 'id'> = {
         projectId: project.id,
         drawingId: activeDrawing?.id || 'manual',
@@ -534,12 +571,13 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
         gangCount: newDeviceCategory === 'light_switch' ? newDeviceGang : null,
         way: newDeviceCategory === 'light_switch' ? newDeviceWay : null,
         subType: subTypeMap[newDeviceCategory],
-        room: 'Living & Salon Area',
+        room: placedRoom ? prettyRoomName(placedRoom) : 'Unknown Room',
         x: Math.max(0, Math.min(normX, 1000)),
         y: Math.max(0, Math.min(normY, 1000)),
         status: 'approved',
         source: 'manual',
-        isZigbeeRouter: true,
+        // A sensor is battery powered: it reports through the mesh, it cannot repeat it.
+        isZigbeeRouter: !isSensor(newDeviceCategory),
         notes: 'Added by hand on floor plan',
       };
 
@@ -867,6 +905,10 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
             <option value="light_switch">Lighting Switch</option>
             <option value="shutter_switch">Shutter Switch</option>
             <option value="ac_control">AC Controller / Thermostat</option>
+            <option value="presence_sensor">Presence Sensor</option>
+            <option value="motion_sensor">Motion Sensor (PIR)</option>
+            <option value="water_sensor">Water / Leak Sensor</option>
+            <option value="gas_sensor">Gas Sensor</option>
             <option value="gateway">Smart Gateway / Hub</option>
             <option value="repeater">Repeater / Range Extender</option>
             <option value="unclassified">Unclassified</option>
@@ -1359,7 +1401,15 @@ export const DrawingViewer: React.FC<DrawingViewerProps> = ({
                   beginMarkDrag(event, {
                     onMove: (x, y) => {
                       if (x === device.x && y === device.y) return;
-                      onUpdateDevice({ ...device, x, y, status: 'modified' });
+                      // Dragging a device into another room moves its room with it.
+                      const movedRoom = roomMap?.roomAt(x, y);
+                      onUpdateDevice({
+                        ...device,
+                        x,
+                        y,
+                        room: movedRoom ? prettyRoomName(movedRoom) : device.room,
+                        status: 'modified',
+                      });
                     },
                     onTap: () => onSelectDevice(device.id),
                   })

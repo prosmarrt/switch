@@ -3,6 +3,7 @@ import {
   DeviceCountSummary,
   DrawingFile,
   isLoadPoint,
+  isSensor,
   MeshLink,
   RoomBreakdownRow,
   ZigbeeProjectConfig,
@@ -77,6 +78,14 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
       socketUnits: 0,
       floorSocketUnits: 0,
     },
+    sensors: {
+      presence: 0,
+      motion: 0,
+      water: 0,
+      gas: 0,
+      totalUnits: 0,
+      breakdownByType: {},
+    },
     unclassified: {
       totalUnits: 0,
     },
@@ -85,6 +94,8 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
       totalApproved: 0,
       totalUnreviewed: 0,
       totalFlagged: 0,
+      fromDrawing: 0,
+      byHand: 0,
     },
   };
 
@@ -92,6 +103,10 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
     // A light socket is a load point on the plan, not a smart device to supply.
     if (!isLoadPoint(item.category)) {
       summary.totals.totalPhysicalDevices++;
+      // A count read from the drawing and a count put on it by hand are not the same claim, so
+      // they are kept apart here and shown apart in the summary.
+      if (item.source === 'manual') summary.totals.byHand++;
+      else summary.totals.fromDrawing++;
     }
 
     if (item.status === 'approved') summary.totals.totalApproved++;
@@ -159,6 +174,26 @@ export function calculateDeviceSummaries(detections: DeviceDetection[]): DeviceC
     } else if (item.category === 'double_dimmer') {
       summary.dimmers.totalUnits++;
       summary.dimmers.doubleUnits++;
+    } else if (item.category === 'presence_sensor') {
+      summary.sensors.presence++;
+      summary.sensors.totalUnits++;
+      summary.sensors.breakdownByType[item.subType || 'Presence Sensor'] =
+        (summary.sensors.breakdownByType[item.subType || 'Presence Sensor'] || 0) + 1;
+    } else if (item.category === 'motion_sensor') {
+      summary.sensors.motion++;
+      summary.sensors.totalUnits++;
+      summary.sensors.breakdownByType[item.subType || 'Motion Sensor'] =
+        (summary.sensors.breakdownByType[item.subType || 'Motion Sensor'] || 0) + 1;
+    } else if (item.category === 'water_sensor') {
+      summary.sensors.water++;
+      summary.sensors.totalUnits++;
+      summary.sensors.breakdownByType[item.subType || 'Water Leak Sensor'] =
+        (summary.sensors.breakdownByType[item.subType || 'Water Leak Sensor'] || 0) + 1;
+    } else if (item.category === 'gas_sensor') {
+      summary.sensors.gas++;
+      summary.sensors.totalUnits++;
+      summary.sensors.breakdownByType[item.subType || 'Gas Sensor'] =
+        (summary.sensors.breakdownByType[item.subType || 'Gas Sensor'] || 0) + 1;
     } else if (item.category === 'light_socket') {
       summary.lightPoints.socketUnits++;
     } else if (item.category === 'floor_light_socket') {
@@ -191,6 +226,7 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
         repeaters: 0,
         dimmers: 0,
         lightPoints: 0,
+        sensors: 0,
         unclassified: 0,
         totalDevices: 0,
         totalLightingGangs: 0,
@@ -229,6 +265,8 @@ export function calculateRoomBreakdown(detections: DeviceDetection[]): RoomBreak
       row.repeaters++;
     } else if (item.category === 'dimmer' || item.category === 'double_dimmer') {
       row.dimmers++;
+    } else if (isSensor(item.category)) {
+      row.sensors++;
     } else if (item.category === 'light_socket' || item.category === 'floor_light_socket') {
       row.lightPoints++;
     } else {
@@ -820,6 +858,7 @@ export function calculateFloorBreakdown(
     let repeaters = 0;
     let dimmers = 0;
     let lightPoints = 0;
+    let sensors = 0;
     let unclassified = 0;
 
     for (const d of floorDetections) {
@@ -853,6 +892,8 @@ export function calculateFloorBreakdown(
         repeaters++;
       } else if (d.category === 'dimmer' || d.category === 'double_dimmer') {
         dimmers++;
+      } else if (isSensor(d.category)) {
+        sensors++;
       } else if (d.category === 'light_socket' || d.category === 'floor_light_socket') {
         lightPoints++;
       } else {
@@ -879,6 +920,7 @@ export function calculateFloorBreakdown(
       repeaters,
       dimmers,
       lightPoints,
+      sensors,
       unclassified,
       totalDevices: floorDetections.filter(d => !isLoadPoint(d.category)).length,
       zigbeeHubs: floorHubs.length + gateways,

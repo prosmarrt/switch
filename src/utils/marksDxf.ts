@@ -37,6 +37,12 @@ const BLOCKS: BlockDef[] = [
   { name: 'PS-SOCKET-FLOOR', layer: 'PS-SOCKET', color: 2, size: 8, comb: 0 },
   { name: 'PS-SHUTTER', layer: 'PS-SHUTTER', color: 94, size: 8, comb: 0 },
   { name: 'PS-AC', layer: 'PS-AC', color: 40, size: 8, comb: 0 },
+  // Sensors carry no gang: each one is its own block so the round trip keeps the type, and the
+  // importer reads them back as sensors rather than as a switch with no gang count.
+  { name: 'PS-PRESENCE', layer: 'PS-PRESENCE', color: 140, size: 7, comb: 0 },
+  { name: 'PS-MOTION', layer: 'PS-MOTION', color: 150, size: 7, comb: 0 },
+  { name: 'PS-WATER', layer: 'PS-WATER', color: 152, size: 7, comb: 0 },
+  { name: 'PS-GAS', layer: 'PS-GAS', color: 30, size: 7, comb: 0 },
   { name: 'PS-GATEWAY', layer: 'PS-GATEWAY', color: 200, size: 9, comb: 0 },
   { name: 'PS-UNKNOWN', layer: 'PS-UNKNOWN', color: 9, size: 8, comb: 0 },
 ];
@@ -62,6 +68,10 @@ function blockFor(det: DeviceDetection): BlockDef {
   if (category === 'floor_light_socket') return BLOCKS.find(b => b.name === 'PS-SOCKET-FLOOR')!;
   if (category === 'shutter_switch') return BLOCKS.find(b => b.name === 'PS-SHUTTER')!;
   if (category === 'ac_control') return BLOCKS.find(b => b.name === 'PS-AC')!;
+  if (category === 'presence_sensor') return BLOCKS.find(b => b.name === 'PS-PRESENCE')!;
+  if (category === 'motion_sensor') return BLOCKS.find(b => b.name === 'PS-MOTION')!;
+  if (category === 'water_sensor') return BLOCKS.find(b => b.name === 'PS-WATER')!;
+  if (category === 'gas_sensor') return BLOCKS.find(b => b.name === 'PS-GAS')!;
   if (category === 'gateway') return BLOCKS.find(b => b.name === 'PS-GATEWAY')!;
   return BLOCKS.find(b => b.name === 'PS-UNKNOWN')!;
 }

@@ -16,7 +16,7 @@ import {
   LayoutGrid,
   Sliders
 } from 'lucide-react';
-import { Project, DeviceDetection, DeviceCategory, ReviewStatus, SmartProtocol, SwitchHardwareType, SwitchWay } from '../types';
+import { Project, DeviceDetection, DeviceCategory, ReviewStatus, SmartProtocol, SwitchHardwareType, SwitchWay, isSensor } from '../types';
 import { SMART_PROTOCOLS, SWITCH_HARDWARE_TYPES, getProductSkuDetails } from '../services/smartHardwareConfig';
 import { formatDetectionSource } from '../utils/detectionMapper';
 
@@ -77,6 +77,16 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
       )
         return false;
       if (categoryFilter === 'ac_control' && item.category !== 'ac_control') return false;
+      if (categoryFilter === 'sensors' && !isSensor(item.category)) return false;
+      if (
+        (categoryFilter === 'presence_sensor' ||
+          categoryFilter === 'motion_sensor' ||
+          categoryFilter === 'water_sensor' ||
+          categoryFilter === 'gas_sensor') &&
+        item.category !== categoryFilter
+      ) {
+        return false;
+      }
       if (categoryFilter === 'gateway' && item.category !== 'gateway') return false;
       if (categoryFilter === 'repeater' && item.category !== 'repeater') return false;
       if (categoryFilter === 'unclassified' && item.category !== 'unclassified') return false;
@@ -190,6 +200,11 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
             <option value="dimmers">Dimmers</option>
             <option value="light_points">Light Sockets (loads)</option>
             <option value="ac_control">AC Controllers</option>
+            <option value="sensors">All Sensors</option>
+            <option value="presence_sensor">Presence Sensors</option>
+            <option value="motion_sensor">Motion Sensors (PIR)</option>
+            <option value="water_sensor">Water / Leak Sensors</option>
+            <option value="gas_sensor">Gas Sensors</option>
             <option value="gateway">Smart Gateways / Hubs</option>
             <option value="repeater">Repeaters / Range Extenders</option>
             <option value="unclassified">Unclassified / Flagged</option>
@@ -366,6 +381,14 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
                                 ? 'bg-teal-400'
                                 : item.category === 'dimmer' || item.category === 'double_dimmer'
                                 ? 'bg-fuchsia-400'
+                                : item.category === 'presence_sensor'
+                                ? 'bg-cyan-400'
+                                : item.category === 'motion_sensor'
+                                ? 'bg-cyan-600'
+                                : item.category === 'water_sensor'
+                                ? 'bg-blue-400'
+                                : item.category === 'gas_sensor'
+                                ? 'bg-orange-400'
                                 : item.category === 'light_socket' || item.category === 'floor_light_socket'
                                 ? 'bg-slate-400'
                                 : 'bg-rose-400'
@@ -388,7 +411,12 @@ export const DeviceReviewTable: React.FC<DeviceReviewTableProps> = ({
                                 </span>
                               )}
                             </div>
-                            <span className="text-[11px] text-slate-500 font-mono block">
+                            <span
+                              className={`text-[11px] font-mono block ${
+                                item.source === 'manual' ? 'text-amber-400 font-semibold' : 'text-slate-500'
+                              }`}
+                            >
+                              {item.source === 'manual' ? 'By hand · ' : ''}
                               {formatDetectionSource(item.source)}
                             </span>
                             {item.notes && (

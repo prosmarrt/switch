@@ -167,6 +167,36 @@ export const PrintReportView: React.FC<PrintReportViewProps> = ({ project }) => 
         </div>
       </div>
 
+      {/* Sensors: their own line, never a gang */}
+      {summary.sensors.totalUnits > 0 && (
+        <div className="border border-slate-300 rounded p-3 text-xs mb-6 avoid-break">
+          <h3 className="font-bold text-slate-900 border-b border-slate-200 pb-1 mb-2">
+            3b. Sensors ({summary.sensors.totalUnits} Units)
+          </h3>
+          <div className="grid grid-cols-2 gap-x-6">
+            <div className="flex justify-between py-0.5">
+              <span>Presence</span>
+              <span className="font-bold">{summary.sensors.presence}</span>
+            </div>
+            <div className="flex justify-between py-0.5">
+              <span>Motion (PIR)</span>
+              <span className="font-bold">{summary.sensors.motion}</span>
+            </div>
+            <div className="flex justify-between py-0.5">
+              <span>Water / Leak</span>
+              <span className="font-bold">{summary.sensors.water}</span>
+            </div>
+            <div className="flex justify-between py-0.5">
+              <span>Gas</span>
+              <span className="font-bold">{summary.sensors.gas}</span>
+            </div>
+          </div>
+          <p className="text-[10px] text-slate-500 mt-1">
+            Sensors carry no gang and are never added to the switch or lighting-gang totals.
+          </p>
+        </div>
+      )}
+
       {/* Section 3: infrastructure for the architecture he picked */}
       <div className="border border-slate-300 rounded p-3 text-xs mb-6 avoid-break bg-slate-50">
         <h3 className="font-bold text-slate-900 border-b border-slate-200 pb-1 mb-2">

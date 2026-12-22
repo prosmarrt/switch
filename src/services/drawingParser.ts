@@ -3,7 +3,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 // which is not "offline" and failed silently behind a blocked CDN.
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import DxfParser from 'dxf-parser';
-import { DeviceDetection } from '../types';
+import { DeviceDetection, isSensor } from '../types';
 import {
   extractVectorSymbols,
   inspectPageLinework,
@@ -161,6 +161,45 @@ export function matchDxfDevice(raw: string): DxfDeviceHit | null {
     matchedOn: value,
   });
 
+  // Sensors report, they never switch, so they are read before anything that looks for a gang:
+  // a block called "PS-GAS-1" is one gas sensor, not a 1-gang switch.
+  if (/PRESENCE|OCCUPANCY/.test(value)) {
+    return {
+      category: 'presence_sensor',
+      gangCount: null,
+      subType: 'Presence Sensor (mmWave)',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/MOTION|MOVEMENT|\bPIR\b/.test(value)) {
+    return {
+      category: 'motion_sensor',
+      gangCount: null,
+      subType: 'Motion Sensor (PIR)',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/PS[_ -]*WATER|WATER[_ -]*(SENSOR|LEAK|DETECT)|LEAK|FLOOD/.test(value)) {
+    return {
+      category: 'water_sensor',
+      gangCount: null,
+      subType: 'Water Leak Sensor',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+  if (/PS[_ -]*GAS|GAS[_ -]*(SENSOR|DETECT|ALARM|LEAK)|\bGAS\b/.test(value)) {
+    return {
+      category: 'gas_sensor',
+      gangCount: null,
+      subType: 'Gas Sensor',
+      strength: 2,
+      matchedOn: value,
+    };
+  }
+
   // Load points and dimmers first: they are not switches and must never add a gang.
   if (/FLOOR[_ -]*(LIGHT[_ -]*)?SOCKET|FLOOR[_ -]*LIGHT/.test(value)) {
     return {
@@ -222,7 +261,9 @@ export function matchDxfDevice(raw: string): DxfDeviceHit | null {
       matchedOn: value,
     };
   }
-  if (/THERMOSTAT|FCU|HVAC|AC[_ -]?(CONTROL|UNIT|THERMO)|AIR[_ -]?COND/.test(value)) {
+  // The app's own export names its AC block PS-AC, and a sheet labels an AC unit just "AC", so
+  // both are read: without this the round trip lost every AC it had just written.
+  if (/THERMOSTAT|FCU|HVAC|AC[_ -]?(CONTROL|UNIT|THERMO)|AIR[_ -]?COND|^PS[_ -]*AC$|\bAC\b/.test(value)) {
     return {
       category: 'ac_control',
       gangCount: null,
@@ -530,7 +571,8 @@ export async function parseDxfFile(file: File): Promise<ParsedDrawingResult> {
       y: Math.max(1, Math.min(999, cluster.best.y)),
       source: 'cad_vector' as const,
       approximate: false,
-      isZigbeeRouter: true,
+      // A sensor runs on a battery: it reports over the mesh but cannot repeat it.
+      isZigbeeRouter: !isSensor(cluster.best.category),
       notes:
         `Read from the DXF geometry, offline: ${cluster.best.entityType} matched on ` +
         `"${cluster.best.matchedOn}" (layer ${cluster.best.layer}). No API call.`,
